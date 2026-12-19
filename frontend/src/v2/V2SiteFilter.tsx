@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { ExtensionContext, useExtensionRefresh } from "./useExtensionRefresh";
 import { SiteFilterContext } from "./useSiteFilter";
 import { activeSiteFilters, readSiteFilter, siteFilterKey, writeSiteFilter, type SiteFilter } from "./v2-site-filter";
 
@@ -24,5 +25,8 @@ export function V2SiteFilterProvider({ userId, children }: { userId: number | nu
     setState({ userId, filter: writeSiteFilter(kept, userId, next) });
   }, [userId]);
   const value = useMemo(() => ({ filter, active: userId ? activeSiteFilters(filter) : null, save, signedIn: userId !== null }), [filter, userId, save]);
-  return <SiteFilterContext.Provider value={value}>{children}</SiteFilterContext.Provider>;
+  const extension = useExtensionRefresh(userId, value.active?.storeIds);
+  return <SiteFilterContext.Provider value={value}><ExtensionContext.Provider value={extension}>
+    {children}
+  </ExtensionContext.Provider></SiteFilterContext.Provider>;
 }

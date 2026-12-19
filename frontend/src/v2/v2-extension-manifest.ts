@@ -11,13 +11,15 @@ export function validInstance(value: string): boolean {
 
 /** The manifest of the copy handed out by an instance: it also reads that instance's own pages, so the
  *  basket page and the extension can talk without any setting or token. */
-export function instanceManifest(baseText: string, instance: string): string {
+export function instanceManifest(baseText: string, instance: string, bridge: string[]): string {
   if (!validInstance(instance)) throw new Error("Adresse d’instance invalide.");
   const base = JSON.parse(baseText) as { host_permissions: string[]; content_scripts: object[] };
-  const pattern = instance + "/*";
+  // Chromium match patterns do not isolate ports. The bridge and worker enforce the exact origin.
+  const url = new URL(instance);
+  const pattern = url.protocol + "//" + url.hostname + "/*";
   return JSON.stringify({
     ...base,
     host_permissions: [...base.host_permissions, pattern],
-    content_scripts: [...base.content_scripts, { matches: [pattern], js: ["extension-core.js", "app-bridge.js"], run_at: "document_start" }],
+    content_scripts: [...base.content_scripts, { matches: [pattern], js: ["instance.js", ...bridge], run_at: "document_start" }],
   }, null, 2) + "\n";
 }

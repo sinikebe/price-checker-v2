@@ -1,7 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { V2_BASKET_EVENT, activeBasketUser, basketItemKey, isBasketProduct, readV2Basket, writeV2Basket, type BasketItem } from "./v2-basket-storage";
-import { addedProductIds, requestBasketConnectorRefresh } from "./v2-connector-refresh";
+import { V2_BASKET_EVENT, activeBasketUser, basketItemKey, readV2Basket, writeV2Basket, type BasketItem } from "./v2-basket-storage";
 import { combineQuantities } from "./v2-basket-quantity";
 import type { BasketQuantity } from "./v2-basket-storage";
 import { useSharedBasket, type SharedBasketControls } from "./useSharedBasket";
@@ -29,14 +28,8 @@ type BasketValue = BasketApi & {
 };
 const Context = createContext<BasketValue | null>(null);
 
-/** The actions on one basket, from what it holds now (`current`) and how to change it (`write`). */
-function basketApi(items: BasketItem[], current: () => BasketItem[], write: (next: BasketItem[]) => void): BasketApi {
-  const update = (next: BasketItem[]) => {
-    const previous = new Set(current().filter(isBasketProduct).map(item => item.id));
-    write(next);
-    const added = addedProductIds(previous, next);
-    if (added.length) void requestBasketConnectorRefresh(added);
-  };
+/** The actions on one basket, from what it holds now (`current`) and how to change it (`update`). */
+function basketApi(items: BasketItem[], current: () => BasketItem[], update: (next: BasketItem[]) => void): BasketApi {
   return {
     items,
     add: item => { const now = current(); if (!now.some(saved => basketItemKey(saved) === basketItemKey(item))) update([...now, item]); },

@@ -1269,6 +1269,38 @@ MIGRATIONS = {
         CREATE TRIGGER v2_products_pwa_version_delete AFTER DELETE ON v2_products
             FOR EACH ROW WHEN (NOT OLD.off_reference) EXECUTE FUNCTION v2_bump_pwa_version();
     """,
+    "0052_extension_connectors": """
+        -- The installation can be several revisions behind the fetched catalogue.
+        ALTER TABLE v2_connector_installations ADD COLUMN kind text NOT NULL DEFAULT 'server'
+            CHECK (kind IN ('server', 'extension'));
+
+        CREATE TABLE v2_extension_budget (
+            user_id bigint PRIMARY KEY REFERENCES v2_users(id) ON DELETE CASCADE,
+            budget_day date NOT NULL,
+            requested integer NOT NULL
+        );
+        -- A browser is an untrusted source. Keep its temporary offers separate from public history.
+        CREATE TABLE v2_extension_prices (
+            id bigserial PRIMARY KEY,
+            product_id bigint NOT NULL REFERENCES v2_products(id) ON DELETE CASCADE,
+            store_id bigint NOT NULL REFERENCES v2_stores(id) ON DELETE CASCADE,
+            sales_channel text NOT NULL,
+            connector_id text NOT NULL REFERENCES v2_connector_installations(connector_id) ON DELETE CASCADE,
+            revision char(40) NOT NULL,
+            adapter text NOT NULL,
+            store_key text NOT NULL,
+            ean text NOT NULL,
+            lease uuid UNIQUE,
+            requested_by bigint REFERENCES v2_users(id) ON DELETE CASCADE,
+            expires_at timestamptz NOT NULL,
+            price numeric(7,2) CHECK (price > 0 AND price < 10000),
+            available boolean,
+            observed_at timestamptz,
+            UNIQUE(product_id, store_id, sales_channel)
+        );
+        CREATE INDEX v2_extension_prices_expiry ON v2_extension_prices(expires_at);
+        CREATE INDEX v2_extension_prices_store ON v2_extension_prices(store_id);
+    """,
 }
 
 

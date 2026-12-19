@@ -7,12 +7,12 @@ import { forgetEnabledConnectors } from "./v2-connector-refresh";
 import { errorText, requestJson } from "./v2-http";
 
 type Change = { version: string; notes: string[] };
-type Connector = { id: string; name: string; version: string; changelog: Change[] };
-type Installation = { connector_id: string; version: string; commit_sha: string; enabled: boolean;
+type Connector = { type?: "server" | "extension"; id: string; name: string; version: string; changelog: Change[] };
+type Installation = { kind: "server" | "extension"; connector_id: string; version: string; commit_sha: string; enabled: boolean;
   previous_commit: string | null; previous_version: string | null };
 type Store = {
   id: number; name: string; repository: string; private: boolean; has_key: boolean;
-  public_key: string | null; fetched_commit: string | null; fetched_at: string | null;
+  public_key: string | null; fetched_commit: string | null; fetched_at: string | null; can_fetch_dev: boolean;
   catalog: Connector[]; installations: Installation[];
 };
 type Result = { stores: Store[] };
@@ -44,7 +44,7 @@ function InstalledControls({ connector, installed, canUpdate, busy, onChange, on
     {canUpdate && <button className="v2-button" type="button" disabled={busy} onClick={() => onChange("update")}>Mettre à jour vers v{connector.version}</button>}
     {installed.previous_commit && <button className="v2-button" type="button" disabled={busy} onClick={() => onChange("rollback")}>Restaurer v{installed.previous_version}</button>}
     <button className="v2-button v2-button-secondary" type="button" disabled={busy} onClick={async () => {
-      if (await confirm({ title: "Désinstaller le connecteur", message: `Désinstaller ${connector.name} ? Les anciens prix seront conservés.`, confirmLabel: "Désinstaller", danger: true }))
+      if (await confirm({ title: "Désinstaller le connecteur", message: `Désinstaller ${connector.name} ? Les relevés publiés seront conservés. Le cache des extensions concernées sera supprimé.`, confirmLabel: "Désinstaller", danger: true }))
         onUninstall();
     }}>Désinstaller</button>
   </div>;
@@ -125,23 +125,26 @@ export default function V2ConnectorStores() {
       </div>}
       <div className="v2-settings-actions">
         <button className="v2-button" type="button" disabled={busy} onClick={() => void action(`${base}/${store.id}/refresh`, "POST", undefined, "Catalogue récupéré.")}>Récupérer le catalogue</button>
+        {store.can_fetch_dev && <button className="v2-button v2-button-secondary" type="button" disabled={busy}
+          onClick={() => void action(`${base}/${store.id}/refresh?branch=dev`, "POST", undefined, "Catalogue de la branche dev récupéré.")}>Récupérer le catalogue dev</button>}
         <button className="v2-button v2-button-secondary" type="button" disabled={busy} onClick={async () => {
-          if (await confirm({ title: "Supprimer le store", message: `Supprimer le store ${store.name} et désinstaller ses connecteurs ? Les anciens prix seront conservés.`, confirmLabel: "Supprimer", danger: true }))
+          if (await confirm({ title: "Supprimer le store", message: `Supprimer le store ${store.name} et désinstaller ses connecteurs ? Les relevés publiés seront conservés. Le cache des extensions concernées sera supprimé.`, confirmLabel: "Supprimer", danger: true }))
             void action(`${base}/${store.id}`, "DELETE", undefined, "Store supprimé.");
         }}>Supprimer le store</button>
       </div>
-      {store.fetched_at && <p>Catalogue vérifié le {new Date(store.fetched_at).toLocaleString("fr-FR")}. Les installations restent sur leur révision tant que vous ne les mettez pas à jour.</p>}
+      {store.fetched_at && <p>Catalogue vérifié le {new Date(store.fetched_at).toLocaleString("fr-FR")}{store.fetched_commit && <> · <code>{store.fetched_commit.slice(0, 8)}</code></>}. Les installations restent sur leur révision tant que vous ne les mettez pas à jour.</p>}
       {store.catalog.map(connector => {
         const installed = store.installations.find(item => item.connector_id === connector.id);
         const update = installed && newer(connector.version, installed.version);
         return <div className="v2-connector-item" key={connector.id}>
-          <h4>{connector.name} · v{connector.version}</h4>
+          <h4>{connector.name} · v{connector.version} · {connector.type === "extension" ? "Extension de navigateur" : "Serveur"}</h4>
+          {connector.type === "extension" && <p>L’activation permet aux utilisateurs connectés de télécharger les fichiers déclarés depuis les paramètres généraux, y compris si le dépôt est privé.</p>}
           <p>{installed ? `Installé : v${installed.version} · ${installed.enabled ? "actif" : "désactivé"}` : "Non installé"} · {installed && <Link to={`/v2/versions#connector-${connector.id}`}>Journal installé</Link>}</p>
           <details><summary>Journal des versions du store</summary>{connector.changelog.map(change => <div key={change.version}><strong>v{change.version}</strong><ul>{change.notes.map((note, index) => <li key={index}>{note}</li>)}</ul></div>)}</details>
           {!installed && <button className="v2-button" type="button" disabled={busy} onClick={() => change(store, connector, "install")}>Installer</button>}
           {installed && <InstalledControls connector={connector} installed={installed} canUpdate={Boolean(update)} busy={busy}
             onChange={actionName => change(store, connector, actionName)} onUninstall={() => uninstall(store, connector.id)} />}
-          {installed && <V2ConnectorSettings key={`${installed.commit_sha}-${installed.enabled}`}
+          {installed && installed.kind !== "extension" && <V2ConnectorSettings key={`${installed.commit_sha}-${installed.enabled}`}
             storeId={store.id} connectorId={connector.id} installationEnabled={installed.enabled} />}
         </div>;
       })}
@@ -153,8 +156,8 @@ export default function V2ConnectorStores() {
           <p>Installé mais absent du dernier catalogue · {item.enabled ? "actif" : "désactivé"} · <Link to={`/v2/versions#connector-${item.connector_id}`}>Journal installé</Link></p>
           <InstalledControls connector={connector} installed={item} canUpdate={false} busy={busy}
             onChange={actionName => change(store, connector, actionName)} onUninstall={() => uninstall(store, connector.id)} />
-          <V2ConnectorSettings key={`${item.commit_sha}-${item.enabled}`}
-            storeId={store.id} connectorId={item.connector_id} installationEnabled={item.enabled} />
+          {item.kind !== "extension" && <V2ConnectorSettings key={`${item.commit_sha}-${item.enabled}`}
+            storeId={store.id} connectorId={item.connector_id} installationEnabled={item.enabled} />}
         </div>;
       })}
     </div>)}

@@ -1,20 +1,18 @@
+import type { SharedLine } from "./v2-shared-basket";
 import type { BasketItem } from "./v2-basket-storage";
 
-export type InstalledConnector = { id: string; name: string; enabled: boolean };
+export type InstalledConnector = { id: string; name: string; enabled: boolean; type?: string };
 let installed: Promise<InstalledConnector[]> | null = null;
 let fetchedAt = 0;
-const recentBasketRequests = new Map<number, number>();
 
-/**
- * The enabled connectors, asked at most every 30 seconds: the basket and the price pages share the
- * list. A request that does not reach the server is made again on the next call.
- */
+
+/** Legacy server connectors only, for the administrator's read-only queue display. */
 export async function enabledConnectors(): Promise<InstalledConnector[]> {
   if (!installed || Date.now() - fetchedAt > 30_000) {
     fetchedAt = Date.now();
     installed = fetch("/api/v2/connector-stores/versions", { cache: "no-store" })
     .then(response => response.ok ? response.json() : { connectors: [] })
-    .then((result: { connectors: InstalledConnector[] }) => result.connectors.filter(item => item.enabled))
+    .then((result: { connectors: InstalledConnector[] }) => result.connectors.filter(item => item.enabled && item.type !== "extension"))
     .catch(() => { installed = null; return []; });
   }
   return installed;
@@ -25,29 +23,13 @@ export function forgetEnabledConnectors(): void {
   installed = null;
 }
 
-/** Products of `next` missing from `previous`: one basket change makes one batched request. */
-export function addedProductIds(previous: ReadonlySet<number>, next: readonly BasketItem[]): number[] {
-  return next.flatMap(item => "kind" in item ? [] : [item.id]).filter(id => !previous.has(id));
-}
-
-export async function requestBasketConnectorRefresh(productIds: number[]): Promise<void> {
-  if (!navigator.onLine) return;
-  const now = Date.now();
-  const ids = [...new Set(productIds)].filter(id => Number.isSafeInteger(id) && id > 0
-    && now - (recentBasketRequests.get(id) ?? 0) > 60_000);
-  if (!ids.length) return;
-  const active = await enabledConnectors();
-  if (!active.length) return;
-  for (const id of ids) recentBasketRequests.set(id, now);
-  for (const connector of active) {
-    for (let index = 0; index < ids.length; index += 50) {
-      try {
-        const response = await fetch(`/api/v2/connector-stores/${encodeURIComponent(connector.id)}/products/refresh`, {
-          method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ product_ids: ids.slice(index, index + 50) }),
-        });
-        if (response.status === 429) break;
-      } catch { break; /* Optional connector must not interrupt shopping. */ }
-    }
-  }
+/** Explicit lines only. Never expand a group, free text, another member's line, or a town. */
+export function basketBatches(items: readonly BasketItem[], stores: number[], lines: readonly SharedLine[], sharedStores: number[]) {
+  const personal = items.flatMap(item => !("kind" in item) && !item.disabled ? [item.id] : []);
+  const shared = lines.flatMap(line => line.mine && !line.disabled && line.kind === "product" && line.product
+    ? [line.product.id] : []);
+  const valid = (values: number[]) => [...new Set(values)].filter(id => Number.isSafeInteger(id) && id > 0);
+  return [[personal, stores], [shared, sharedStores]].map(([products, shops]) => ({
+    product_ids: valid(products), store_ids: valid(shops),
+  })).filter(batch => batch.product_ids.length && batch.store_ids.length);
 }

@@ -128,6 +128,8 @@ export default function V2BasketResults({ comparison, split, offStores, onStoreA
     })}</ul> : <p>Aucun prix comparable ne correspond à ce panier et à ces filtres.</p>}
     {comparison.stores.length > shownCount && <button type="button" className="v2-button v2-button-secondary v2-basket-load-more" onClick={onShowMore}>Voir d’autres magasins ({comparison.stores.length - shownCount})</button>}
     {comparison.withdrawn > 0 && <p className="v2-basket-freshness-help">{withdrawnPricesText(comparison.withdrawn)}</p>}
+    {comparison.stores.some(store => store.choices.some(choice => choice.reading.source_provider === "browser_extension")) &&
+      <p className="v2-basket-freshness-help">Certains prix ont été relevés par les navigateurs des utilisateurs. Ils restent à vérifier.</p>}
     {openPrices && <p className="v2-basket-freshness-help">Certains relevés proviennent de <a href="https://prices.openfoodfacts.org" target="_blank" rel="noreferrer">Open Prices / Open Food Facts (ODbL)</a>.</p>}
     <p className="v2-basket-freshness-help"><V2Info label="Légende des couleurs" showLabel>Montants : vert = bas, orange = intermédiaire, rouge = haut. Trait sous le prix : vert ≤ 30 jours, orange 31 à 90 jours, gris au-delà. Les relevés indisponibles ou contestés sont exclus.</V2Info></p>
   </>;

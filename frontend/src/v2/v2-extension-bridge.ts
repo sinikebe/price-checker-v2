@@ -1,124 +1,137 @@
-/** The basket page's side of the browser extension: ask what needs reading, hand it over, record what comes back.
- *  The extension talks to this page only through window messages; the server never trusts it beyond what
- *  the logged-in administrator could do (a checked reading, filed under the right store). */
-export type PlanItem = { product_id: number; ean: string; brand: string; name: string };
-export type PlanStore = { id: number; name: string; city: string | null; postal_code: string | null; retailer: string };
-export type Plan = { store: PlanStore | null; items: PlanItem[]; reason: string | null };
-export type ProgressItem = {
-  product_id: number; ean: string; outcome: "price" | "not_sold" | "error" | "challenge";
-  price?: number; available?: boolean; title?: string | null; url?: string | null; storeSlug?: string | null; storeLabel?: string | null; detail?: string;
+/** The website only handles the connector protocol. Retailer URLs and parsers belong in the package. */
+export type BrowserConnector = { connector_id: string; version: string; revision: string };
+export type Plan = {
+  adapter: string; store_id: number; store_key: string; name: string;
+  items: { product_id: number; ean: string; lease: string }[];
 };
-export type ExtensionEvent =
-  | { type: "started"; total: number } | { type: "progress"; done: number; total: number; item: ProgressItem }
-  | { type: "needs-human" } | { type: "resumed" } | { type: "done" } | { type: "aborted"; reason: string; store?: string | null };
-export type ExtensionInfo = { version: string; adapters: string[] };
+type Batch = { product_ids: number[]; store_ids: number[] };
+type Progress = { product_id: number; ean: string; outcome: string; price?: number; available?: boolean; store_key?: string; currency?: string };
 
-const ADAPTER = "carrefour";
-const EAN = /^\d{8,14}$/;
-
-/** The message that starts a job: only what the extension needs to read, never a credential. */
-export function jobMessage(id: string, plan: Plan): { source: "pc-app"; type: "refresh"; id: string; adapter: string; storeHint: string; items: { product_id: number; ean: string }[] } | null {
-  if (!plan.store?.city || !plan.items.length) return null;
-  return { source: "pc-app", type: "refresh", id, adapter: ADAPTER, storeHint: plan.store.city,
-    items: plan.items.map(item => ({ product_id: item.product_id, ean: item.ean })) };
+function fromExtension(event: MessageEvent, id: string) {
+  return event.source === window && event.origin === window.location.origin &&
+    event.data?.source === "pc-ext" && event.data.id === id;
 }
 
-/** What to record for one reading, or null when it says nothing to record (an error, a check). */
-export function readingBody(plan: Plan, item: ProgressItem): Record<string, unknown> | null {
-  if (!plan.store || !Number.isSafeInteger(item.product_id) || !EAN.test(item.ean)) return null;
-  const base = { adapter: ADAPTER, store_id: plan.store.id, product_id: item.product_id, ean: item.ean };
-  if (item.outcome === "not_sold") return { ...base, outcome: "not_sold" };
-  if (item.outcome !== "price" || typeof item.price !== "number" || !(item.price > 0 && item.price < 10000)) return null;
-  const url = typeof item.url === "string" && item.url.startsWith("https://www.carrefour.fr/") && !/\s/.test(item.url) ? item.url : null;
-  return { ...base, outcome: "price", price: Math.round(item.price * 100) / 100, available: item.available !== false, source_url: url, title: item.title ?? null };
-}
-
-/** A message from the extension, accepted only when it is well formed. */
-export function parseEvent(data: unknown, id: string): ExtensionEvent | null {
-  if (!data || typeof data !== "object") return null;
-  const message = data as Record<string, unknown>;
-  if (message.source !== "pc-ext" || message.id !== id || typeof message.type !== "string") return null;
-  switch (message.type) {
-    case "started": return Number.isSafeInteger(message.total) ? { type: "started", total: message.total as number } : null;
-    case "progress": {
-      const item = message.item as Record<string, unknown> | undefined;
-      if (!item || !Number.isSafeInteger(item.product_id) || typeof item.ean !== "string"
-        || !["price", "not_sold", "error", "challenge"].includes(String(item.outcome))
-        || !Number.isSafeInteger(message.done) || !Number.isSafeInteger(message.total)) return null;
-      return { type: "progress", done: message.done as number, total: message.total as number, item: item as unknown as ProgressItem };
-    }
-    case "needs-human": case "resumed": case "done": return { type: message.type };
-    case "aborted": return { type: "aborted", reason: typeof message.reason === "string" ? message.reason.slice(0, 40) : "unknown",
-      store: typeof message.store === "string" ? message.store.slice(0, 80) : null };
-    default: return null;
-  }
-}
-
-/** Said after a click on one product when the server planned nothing to read at the store. */
-export function nothingToReadText(store: string): string {
-  return `Rien à lire à ${store} : le prix date de moins de 7 jours, ou le produit n’a pas de code-barres valide, ou il est retiré de la gamme de ce magasin.`;
-}
-export function abortText(reason: string, plan: Plan, seen?: string | null): string {
-  const mine = plan.store ? `${plan.store.name}${plan.store.city ? ` (${plan.store.city})` : ""}` : "le magasin de l’application";
-  switch (reason) {
-    case "wrong_store": return `Le magasin choisi sur carrefour.fr${seen ? ` (${seen})` : ""} n’est pas celui de l’application : ${mine}. Choisissez votre drive sur carrefour.fr puis relancez.`;
-    case "errors": return "Trois lectures de suite ont échoué : carrefour.fr a peut-être changé. Rien n’a été enregistré pour ces produits.";
-    case "cancelled": return "Lecture interrompue.";
-    case "extension_stopped": return "L’extension s’est arrêtée avant la fin.";
-    case "busy": return "L’extension lit déjà un autre panier.";
-    default: return "L’extension a interrompu la lecture.";
-  }
-}
-
-export async function detectExtension(timeoutMs = 700): Promise<ExtensionInfo | null> {
-  if (typeof window === "undefined") return null;
-  const id = "ping-" + Math.random().toString(36).slice(2, 10);
+export function detectExtensions(timeoutMs = 400): Promise<BrowserConnector[]> {
+  const id = "ping-" + crypto.randomUUID();
   return new Promise(resolve => {
-    const done = (value: ExtensionInfo | null) => { window.removeEventListener("message", listen); window.clearTimeout(timer); resolve(value); };
+    const found = new Map<string, BrowserConnector>();
     const listen = (event: MessageEvent) => {
-      const data = event.data as Record<string, unknown> | null;
-      if (event.source !== window || event.origin !== window.location.origin || !data || data.source !== "pc-ext" || data.type !== "pong" || data.id !== id) return;
-      done({ version: String(data.version ?? "").slice(0, 20), adapters: Array.isArray(data.adapters) ? data.adapters.filter((a): a is string => typeof a === "string").slice(0, 10) : [] });
+      if (!fromExtension(event, id) || event.data.type !== "pong") return;
+      const { connector_id, version, revision } = event.data;
+      if (typeof connector_id !== "string" || !/^[a-z][a-z0-9_-]{1,63}$/.test(connector_id)
+        || typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)
+        || typeof revision !== "string" || !/^[a-f0-9]{40}$/.test(revision)) return;
+      found.set(connector_id + revision, { connector_id, version, revision });
     };
-    const timer = window.setTimeout(() => done(null), timeoutMs);
     window.addEventListener("message", listen);
+    window.setTimeout(() => { window.removeEventListener("message", listen); resolve([...found.values()]); }, timeoutMs);
     window.postMessage({ source: "pc-app", type: "ping", id }, window.location.origin);
   });
 }
 
-async function call<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(path, { method: "POST", credentials: "same-origin", cache: "no-store",
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json() as Promise<T>;
+async function call<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch("/api/v2/extension/" + path, { method: "POST", credentials: "same-origin", cache: "no-store",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+  if (!response.ok) throw new Error(response.status === 409 ? "inactive" : response.status === 429 ? "limit" : "http");
+  return response.json();
 }
 
-/** `storeIds` are the basket's default stores: they tell the server which of the chain's stores is the person's. */
-export const requestPlan = (productIds: number[], storeIds: number[] = []) =>
-  call<Plan>("/api/v2/extension/plan", { adapter: ADAPTER, product_ids: productIds.slice(0, 200), store_ids: storeIds.slice(0, 50) });
-
-export function planProblem(reason: string | null): string {
-  if (reason === "store_ambiguous") return "plusieurs magasins Carrefour sont possibles : choisissez le vôtre dans les filtres du panier (magasins par défaut).";
-  return "aucun magasin Carrefour de référence : choisissez le vôtre dans les filtres du panier (magasins par défaut).";
+/** Reservations stay on the page. A reading can only complete the matching planned item. */
+export function jobMessage(id: string, connector: BrowserConnector, plan: Plan) {
+  return { source: "pc-app", type: "refresh", id, ...connector, adapter: plan.adapter, storeHint: plan.store_key,
+    items: plan.items.map(({ product_id, ean }) => ({ product_id, ean })) };
 }
-export const recordReading = (body: Record<string, unknown>) => call<{ saved: boolean; reason: string | null }>("/api/v2/extension/readings", body);
 
-/** Hand a job to the extension and follow it until it ends. `cancel` asks it to stop after the current product. */
-export function runJob(plan: Plan, onEvent: (event: ExtensionEvent) => void): { finished: Promise<void>; cancel: () => void } {
-  const id = "job-" + Math.random().toString(36).slice(2, 12);
-  const message = jobMessage(id, plan);
-  let listen: (event: MessageEvent) => void = () => undefined;
-  const finished = new Promise<void>(resolve => {
-    if (!message) { onEvent({ type: "aborted", reason: "invalid_job" }); resolve(); return; }
-    listen = (event: MessageEvent) => {
-      if (event.source !== window || event.origin !== window.location.origin) return;
-      const parsed = parseEvent(event.data, id);
-      if (!parsed) return;
-      onEvent(parsed);
-      if (parsed.type === "done" || parsed.type === "aborted") { window.removeEventListener("message", listen); resolve(); }
+export function readingBody(plan: Plan, item: Progress) {
+  const wanted = plan.items.find(row => row.product_id === item?.product_id && row.ean === item.ean);
+  if (!wanted || item.outcome !== "price" || item.store_key !== plan.store_key || item.currency !== "EUR" ||
+      typeof item.available !== "boolean" || typeof item.price !== "number" || !(item.price > 0 && item.price < 10000)) return null;
+  return { ...wanted, store_id: plan.store_id, store_key: item.store_key, price: item.price,
+    currency: item.currency, available: item.available };
+}
+
+export async function runJob(connector: BrowserConnector, plan: Plan, signal: AbortSignal) {
+  const id = "job-" + crypto.randomUUID();
+  const writes = new Map<number, Promise<boolean>>();
+  const reason = await new Promise<string>(resolve => {
+    const finish = (reason: string) => {
+      window.removeEventListener("message", listen);
+      window.clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+      resolve(reason);
     };
+    const cancel = () => {
+      window.postMessage({ source: "pc-app", type: "cancel", id, ...connector }, window.location.origin);
+      finish("cancelled");
+    };
+    const listen = (event: MessageEvent) => {
+      if (!fromExtension(event, id) || event.data.connector_id !== connector.connector_id) return;
+      const message = event.data;
+      if (message.type === "done") finish("");
+      if (message.type === "aborted") finish(message.reason || "aborted");
+      if (message.type !== "progress") return;
+      const body = readingBody(plan, message.item);
+      if (!body || writes.has(body.product_id)) return;
+      writes.set(body.product_id, call<{ saved: boolean }>("readings", { ...connector, ...body })
+        .then(result => result.saved).catch(() => false));
+    };
+    const timer = window.setTimeout(cancel, 270000);
+    if (signal.aborted) { cancel(); return; }
+    signal.addEventListener("abort", cancel, { once: true });
     window.addEventListener("message", listen);
-    window.postMessage(message, window.location.origin);
+    window.postMessage(jobMessage(id, connector, plan), window.location.origin);
   });
-  return { finished, cancel: () => window.postMessage({ source: "pc-app", type: "cancel", id }, window.location.origin) };
+  const saved = (await Promise.all(writes.values())).filter(Boolean).length;
+  if (reason === "cancelled" || reason === "busy") {
+    await call("release", { leases: plan.items.map(item => item.lease) }).catch(() => undefined);
+  }
+  return { reason, saved };
+}
+
+export async function collectPrices(batches: Batch[], signal: AbortSignal, report: (text: string) => void) {
+  if (!batches.some(batch => batch.product_ids.length && batch.store_ids.length)) return;
+  const connectors = await detectExtensions();
+  if (!connectors.length) {
+    const { activeExtensions } = await import("./v2-extension-files");
+    if ((await activeExtensions()).length && !signal.aborted)
+      report("Pour relever automatiquement les prix manquants, installez l’extension dans les paramètres généraux.");
+    return;
+  }
+  let saved = 0, missing = 0;
+  let problem = "";
+  for (const connector of connectors) {
+    const stopped = new Set<number>();
+    try {
+      for (const batch of batches) {
+        for (let p = 0; p < batch.product_ids.length; p += 10) {
+          const products = batch.product_ids.slice(p, p + 10);
+          for (let s = 0; s < batch.store_ids.length; s += 50) {
+            let stores = batch.store_ids.slice(s, s + 50).filter(store => !stopped.has(store));
+            while (stores.length && !signal.aborted) {
+              const { job } = await call<{ job: Plan | null }>("plan", { ...connector, product_ids: products, store_ids: stores }, signal);
+              if (!job || !stores.includes(job.store_id) || job.items.some(row => !products.includes(row.product_id))) break;
+              stores = stores.filter(store => store !== job.store_id);
+              report("Relevé des prix en cours à " + job.name + "…");
+              const result = await runJob(connector, job, signal);
+              saved += result.saved;
+              missing += job.items.length - result.saved;
+              if (result.reason) {
+                stopped.add(job.store_id);
+                problem = result.reason === "challenge" ? "L’enseigne demande une vérification ou refuse l’accès. Lecture arrêtée."
+                  : result.reason === "wrong_store" ? "Le magasin actif sur le site de l’enseigne ne correspond pas à " + job.name + "."
+                  : "Lecture interrompue à " + job.name + ".";
+              }
+            }
+          }
+        }
+      }
+    } catch (error) {
+      problem = error instanceof Error && error.message === "limit" ? "Plafond de relevés atteint. Réessayez plus tard."
+        : error instanceof Error && error.message === "inactive" ? "Extension à mettre à jour dans les paramètres généraux."
+        : "L’extension n’a pas pu terminer les relevés.";
+    }
+  }
+  if (!signal.aborted) report([saved ? saved + " prix ajouté" + (saved > 1 ? "s" : "") + " au cache partagé." : "",
+    problem || (missing ? "Certains prix n’ont pas pu être confirmés." : "")].filter(Boolean).join(" "));
 }

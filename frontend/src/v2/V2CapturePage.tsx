@@ -4,9 +4,7 @@ import { Link, useLocation } from "react-router-dom";
 import type { V2User } from "./v2-auth-api";
 import { V2PageFrame } from "./V2SiteHeader";
 import { emptyProduct, ProductApiError, productRequest, type Draft, type Product, type ProductData } from "./v2-products-api";
-import bookmarkletSource from "./bookmarklet-capture.js?raw";
-import versions from "./component-versions.json";
-import captureRetailers from "./capture-retailers.json";
+import { bookmarklets, type Bookmarklet } from "./v2-extension-files";
 import { storeMatchesPath, storeRequest, type StoreCandidate, type StoreMatches } from "./v2-stores-api";
 import { errorText } from "./v2-http";
 import { GTIN_PATTERN } from "./v2-catalogue-search";
@@ -33,10 +31,10 @@ function capturedProductFields(payload: Payload | null): ProductFields {
 }
 const pendingKey = "v2:capture:pending";
 const NOT_SAVED = "Le relevé n’a pas été enregistré.";
-const bookmarkletLabel = "Capturer ce prix v" + versions.bookmarklet.version;
+type Retailers = Bookmarklet["retailers"];
 const fallbackStore: Store = { retailer: "", store_name: "", city: "", postal_code: "", sales_channel: "" };
 
-function retailerFor(host: string) {
+function retailerFor(host: string, captureRetailers: Retailers) {
   return captureRetailers.find(item => host === item.domain || host.endsWith("." + item.domain))?.name || "";
 }
 function parsePayload(raw: string | null): Payload | null {
@@ -88,8 +86,8 @@ function storedStore(retailer: string): Store {
   } catch { /* Storage is optional. */ }
   return { ...fallbackStore, retailer };
 }
-function initialStore(payload: Payload | null): Store {
-  const retailer = retailerFor(payload?.host || "");
+function initialStore(payload: Payload | null, retailers: Retailers): Store {
+  const retailer = retailerFor(payload?.host || "", retailers);
   const saved = storedStore(retailer);
   // A remembered channel is never evidence for the newly opened retailer page.
   if (!payload?.store) return { ...saved, sales_channel: "" };
@@ -106,22 +104,20 @@ async function findStoreMatches(input: Store): Promise<StoreMatches> {
   return storeRequest<StoreMatches>(storeMatchesPath(input));
 }
 
-function Install({ user, onLogout }: { user: V2User | null; onLogout: () => Promise<void> }) {
+function Install({ tool }: { tool: Bookmarklet }) {
+  const bookmarkletLabel = "Capturer ce prix v" + tool.version;
+  const { script: bookmarkletSource, retailers: captureRetailers } = tool;
   const anchor = useRef<HTMLAnchorElement>(null);
   const [copied, setCopied] = useState(false);
   // Percent-encoding preserves source newlines and comments when Chrome saves the javascript: URL.
   const href = useMemo(() => "javascript:" + encodeURIComponent(bookmarkletSource.replace('"__V2_CAPTURE_URL__"',
-    JSON.stringify(window.location.origin + "/v2/capture"))), []);
+    JSON.stringify(window.location.origin + "/v2/capture"))), [bookmarkletSource]);
   useEffect(() => { anchor.current?.setAttribute("href", href); }, [href]);
   async function copy() {
     try { await navigator.clipboard.writeText(href); setCopied(true); }
     catch { setCopied(false); }
   }
-  return <V2PageFrame user={user} onLogout={onLogout}>
-    <div className="v2-workspace-heading"><div><span className="v2-section-kicker">CAPTURE DE PRIX <span className="v2-beta-tag">Bêta</span></span>
-      <h1>Installer le favori de capture<span>.</span></h1>
-      <p>Relevez le prix d’une fiche que vous avez déjà ouverte dans le navigateur.</p></div></div>
-    <section className="v2-workspace-card v2-capture">
+  return <section className="v2-workspace-card v2-capture">
       <h2>{bookmarkletLabel}</h2>
       <p>Glissez ce lien dans la barre des favoris, ou copiez-le et créez un favori dont l’adresse est le texte copié.</p>
       <p><a ref={anchor} href="#" className="v2-button v2-button-primary" onClick={event => event.preventDefault()}>{bookmarkletLabel}</a>
@@ -134,17 +130,16 @@ function Install({ user, onLogout }: { user: V2User | null; onLogout: () => Prom
       <p>Les enseignes de cette liste ont été vérifiées pour la capture de prix. Sur d’autres sites, certaines informations peuvent manquer.</p>
       <p>Le point de vente saisi est mémorisé dans ce navigateur pour les prochaines captures de la même enseigne. Aucun prix n’est publié sans validation.</p>
       <p><Link to="/v2/produits">Retour aux produits</Link></p>
-    </section>
-  </V2PageFrame>;
+    </section>;
 }
 
-function Review({ user, onLogout }: { user: V2User | null; onLogout: () => Promise<void> }) {
+function Review({ user, onLogout, retailers }: { retailers: Retailers; user: V2User | null; onLogout: () => Promise<void> }) {
   const location = useLocation();
   const payload = useMemo(() => payloadFromLocation(location.hash), [location.hash]);
   const [resolution, setResolution] = useState<Resolution>({ status: "loading" });
-  const [store, setStore] = useState<Store>(() => initialStore(payload));
+  const [store, setStore] = useState<Store>(() => initialStore(payload, retailers));
   const [storeMatches, setStoreMatches] = useState<StoreMatches | null>(null);
-  const [matchQueryName, setMatchQueryName] = useState(() => initialStore(payload).store_name);
+  const [matchQueryName, setMatchQueryName] = useState(() => initialStore(payload, retailers).store_name);
   const [storeSearch, setStoreSearch] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [selectedStore, setSelectedStore] = useState<StoreSelection | null>(null);
   const [createStore, setCreateStore] = useState(false);
@@ -153,7 +148,7 @@ function Review({ user, onLogout }: { user: V2User | null; onLogout: () => Promi
   const [productFields, setProductFields] = useState<ProductFields>(() => capturedProductFields(payload));
   const [price, setPrice] = useState(payload?.price?.toFixed(2) || "");
   const [observedAt, setObservedAt] = useState(readingDay);
-  const [note, setNote] = useState(payload && retailerFor(payload.host) ? "Page produit : " + payload.url : "");
+  const [note, setNote] = useState(payload && retailerFor(payload.host, retailers) ? "Page produit : " + payload.url : "");
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -163,7 +158,7 @@ function Review({ user, onLogout }: { user: V2User | null; onLogout: () => Promi
     if (!payload) { setResolution({ status: "no-ean" }); return; }
     try { sessionStorage.setItem(pendingKey, JSON.stringify(payload)); } catch { /* Fragment still works. */ }
     let active = true;
-    const initial = initialStore(payload);
+    const initial = initialStore(payload, retailers);
     setStore(initial); setSelectedStore(null); setCreateStore(false);
     setMatchQueryName(initial.store_name);
     setStoreMatches(null); setStoreError("");
@@ -189,7 +184,7 @@ function Review({ user, onLogout }: { user: V2User | null; onLogout: () => Promi
     } else setStoreSearch("idle");
     setProductFields(capturedProductFields(payload));
     setPrice(payload.price?.toFixed(2) || "");
-    setNote(retailerFor(payload.host) ? "Page produit : " + payload.url : "");
+    setNote(retailerFor(payload.host, retailers) ? "Page produit : " + payload.url : "");
     setConfirmed(false); setSent(null); setError("");
     if (!payload.ean) { setResolution({ status: "no-ean" }); return () => { active = false; }; }
     setResolution({ status: "loading" });
@@ -205,7 +200,7 @@ function Review({ user, onLogout }: { user: V2User | null; onLogout: () => Promi
         ? { status: "missing" } : { status: "error", message: errorText(reason, "Recherche indisponible.") });
     });
     return () => { active = false; };
-  }, [payload, user?.id]);
+  }, [payload, retailers, user?.id]);
   function editStore(next: Store) {
     storeEditVersion.current += 1;
     setStore(next); setSelectedStore(null); setCreateStore(false);
@@ -263,7 +258,7 @@ function Review({ user, onLogout }: { user: V2User | null; onLogout: () => Promi
           NOT_SAVED, "POST", { ean: payload.ean, source_url: payload.url, price: pricePayload });
         next = { productId: resolution.id, aliasProposed: Boolean(result.alias_proposal_id) };
       } else {
-        const retailer = retailerFor(payload.host);
+        const retailer = retailerFor(payload.host, retailers);
         const productData: ProductData = { ...emptyProduct(), ...productFields, ean: payload.ean,
           retailer_links: retailer ? [{ retailer, url: payload.url, source: "capture" }] : [] };
         const result = await priceRequest<{ product_draft_id: number; created_product_draft: boolean;
@@ -336,7 +331,7 @@ function Review({ user, onLogout }: { user: V2User | null; onLogout: () => Promi
                 onClick={() => void searchStores()}>Rechercher un magasin existant</button>}
               <button type="button" className="v2-button v2-button-secondary" aria-pressed={createStore}
                 onClick={() => { storeEditVersion.current += 1; setSelectedStore(null); setCreateStore(true);
-                  if (selectedStore) setStore(initialStore(payload)); }}>Créer un nouveau magasin</button>
+                  if (selectedStore) setStore(initialStore(payload, retailers)); }}>Créer un nouveau magasin</button>
             </div>
             <div className="v2-price-fields">
               <label>Enseigne<input required readOnly={Boolean(selectedStore)} maxLength={200} value={store.retailer} onChange={event => editStore({ ...store, retailer: event.target.value })} /></label>
@@ -364,5 +359,22 @@ function Review({ user, onLogout }: { user: V2User | null; onLogout: () => Promi
 }
 
 export default function V2CapturePage({ mode, user, onLogout }: { mode: "install" | "review"; user: V2User | null; onLogout: () => Promise<void> }) {
-  return mode === "install" ? <Install user={user} onLogout={onLogout} /> : <Review user={user} onLogout={onLogout} />;
+  const [tools, setTools] = useState<Bookmarklet[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (user?.id) void bookmarklets().then(value => { if (live) setTools(value); })
+      .catch(() => { if (live) setTools([]); });
+    return () => { live = false; };
+  }, [user?.id]);
+  const retailers = useMemo(() => tools?.flatMap(tool => tool.retailers) ?? [], [tools]);
+  if (user && !tools) return <p role="status">Chargement des outils de capture…</p>;
+  if (mode === "review") return <Review user={user} onLogout={onLogout} retailers={retailers} />;
+  return <V2PageFrame user={user} onLogout={onLogout}>
+    <div className="v2-workspace-heading"><div><span className="v2-section-kicker">CAPTURE DE PRIX <span className="v2-beta-tag">Bêta</span></span>
+      <h1>Installer le favori de capture<span>.</span></h1>
+      <p>Relevez le prix d’une fiche que vous avez déjà ouverte dans le navigateur.</p></div></div>
+    {!user ? <p>Connectez-vous pour télécharger le favori.</p> : tools?.length
+      ? tools.map(tool => <Install key={tool.id} tool={tool} />)
+      : <p>Aucun favori de capture disponible. L’administrateur peut en activer un dans les connecteurs.</p>}
+  </V2PageFrame>;
 }

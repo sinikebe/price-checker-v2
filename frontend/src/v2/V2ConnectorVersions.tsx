@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { errorText } from "./v2-http";
 
-type Connector = { id: string; name: string; version: string; enabled: boolean;
+type Connector = { type?: string; id: string; name: string; version: string; enabled: boolean;
   changelog: { version: string; notes: string[] }[] };
 
 export default function V2ConnectorVersions() {
@@ -26,7 +26,7 @@ export default function V2ConnectorVersions() {
     <h2>Connecteurs</h2>
     {items.length ? <div className="v2-versions-list">{items.map(item =>
       <details id={`connector-${item.id}`} key={item.id} open={location.hash === `#connector-${item.id}`} className="v2-versions-item">
-        <summary>{item.name} · v{item.version}{!item.enabled && " · désactivé"} · Journal des versions</summary>
+        <summary>{item.name} · {item.type === "extension" ? "Extension" : "Serveur"} · v{item.version}{!item.enabled && " · désactivé"} · Journal des versions</summary>
         {item.changelog.map(change => <div key={change.version}>
           <h3>v{change.version}</h3>
           <ul>{change.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>

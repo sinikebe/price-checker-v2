@@ -103,8 +103,9 @@ async def test_admin_store_install_disable_update_remove_and_public_versions(mon
             await connection.close()
         revisions = ["a" * 40, "b" * 40, "c" * 40]
         next_revision = 0
-        async def fake_fetch(store_id, repository, private):
+        async def fake_fetch(store_id, repository, private, *, development):
             nonlocal next_revision
+            assert not development
             sha = revisions[next_revision]
             next_revision += 1
             folder = tmp_path / str(store_id) / "revisions" / sha
@@ -547,8 +548,9 @@ async def test_connector_hook_errors_are_reported_and_nothing_is_installed(monke
         shas = [chr(ord("a") + index) * 40 for index in range(len(modules))]
         fetched = 0
 
-        async def fake_fetch(store_id, repository, private):
+        async def fake_fetch(store_id, repository, private, *, development):
             nonlocal fetched
+            assert not development
             sha, source = shas[fetched], modules[fetched]
             fetched += 1
             folder = tmp_path / str(store_id) / "revisions" / sha

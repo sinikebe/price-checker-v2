@@ -1,188 +1,216 @@
-"""Prices read by the browser extension, in an administrator's own browser, on a retailer's site.
-
-The extension reads a product's price with the person's own session and chosen store, where a server
-cannot. These routes tell it which basket products need a reading (`plan`) and record what it read
-(`readings`). They are for administrators in a browser session (the app page talks to the extension and
-posts its results), never for a token: a price recorded here is public at once, like a connector's.
-"""
+"""Plan basket readings for installed browser connectors. No retailer I/O or client code here."""
 from __future__ import annotations
 
+import asyncio
 import re
 from decimal import Decimal
-from typing import Literal
+from functools import lru_cache
+from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.v2.auth import _bump_limit, _connect, _current_user, _secure_write
-from app.db.v2_json import decoded
-from app.db.v2_sql import CURRENT_PRODUCT, MAX_BIGINT
-from app.services import v2_logbook as logbook
+from app.api.v2.auth import _bump_limit, _connect, _secure_write, _session_user
+from app.api.v2.stores import name_key
+from app.db.v2_sql import LIVE_PRODUCT, MAX_BIGINT
+from app.services.v2_connector_stores import pinned_extension
+from app.services.v2_extension_packages import Adapter, BrowserPackage
 
 router = APIRouter(prefix="/api/v2/extension", tags=["v2-extension"])
-
-MAX_PLAN_PRODUCTS = 200
-MAX_PLAN_ITEMS = 60
-FRESH_DAYS = 7
-READINGS_PER_HOUR = 600
-CHANNEL = "drive"
-# What the extension can read. The retailer name of the store must contain the keyword, so a reading for
-# one site can never be filed under another chain's store.
-ADAPTERS = {"carrefour": {"keyword": "carrefour", "host": "https://www.carrefour.fr/"}}
-Adapter = Literal["carrefour"]
-# A recent reading of product `o.product_id` at store $2 on channel $3, from the last $4 days: the plan
-# skips such products and a new reading of one is not recorded.
-_FRESH_READING = ("o.store_id=$2 AND o.sales_channel=$3 AND o.observed_at>=now()-($4::int * interval '1 day') "
-                  "AND NOT o.superseded AND o.merge_duplicate_of_id IS NULL")
+Identifier = Annotated[int, Field(strict=True, gt=0, le=MAX_BIGINT)]
+BATCH_SIZE = 10
+DAILY_READINGS = 200
+# A public observation takes precedence. Never publish a browser reading in the verified history.
+_FRESH = """EXISTS (SELECT 1 FROM v2_price_observations o WHERE o.product_id=p.id
+            AND o.store_id=$2 AND o.sales_channel=$3 AND o.observed_at>=now()-interval '7 days'
+            AND NOT o.superseded AND o.merge_duplicate_of_id IS NULL)"""
 
 
-async def _admin(connection, request: Request) -> dict:
-    user = await _current_user(connection, request)
-    if request.headers.get("authorization") is not None or user is None or user["role"] != "admin":
-        raise HTTPException(status_code=403, detail="Accès administrateur requis, depuis le navigateur.")
-    return user
+class Browser(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    connector_id: str = Field(pattern=r"^[a-z][a-z0-9_-]{1,63}$")
+    revision: str = Field(pattern=r"^[a-f0-9]{40}$")
+    version: str = Field(pattern=r"^[0-9]+\.[0-9]+\.[0-9]+$", max_length=32)
 
 
-def _same_ean(left: str, right: str) -> bool:
-    return left.lstrip("0") == right.lstrip("0") != ""
+class PlanRequest(Browser):
+    product_ids: list[Identifier] = Field(min_length=1, max_length=BATCH_SIZE)
+    store_ids: list[Identifier] = Field(default_factory=list, max_length=50)
 
 
-async def _target_store(connection, adapter: str, store_ids: list[int]) -> tuple[dict | None, str | None]:
-    """(store, reason): the one store of the chain to read for.
-
-    The stores the person chose as basket defaults decide when one of them is of the chain. Without that, the
-    chain's stores that hold a price from a capture or a connector count (not those only Open Prices knows,
-    which are all over the country). Exactly one is needed: a guess would file prices under the wrong store.
-    """
-    columns = "s.id,s.name,s.city,s.postal_code,r.name AS retailer"
-    chain = "s.active AND lower(r.name) LIKE '%' || $1 || '%' AND NOT EXISTS (SELECT 1 FROM v2_content_merges m WHERE m.kind='store' AND m.from_id=s.id)"
-    rows = []
-    if store_ids:
-        rows = await connection.fetch(
-            f"SELECT {columns} FROM v2_stores s JOIN v2_retailers r ON r.id=s.retailer_id WHERE {chain} AND s.id=ANY($2::bigint[]) ORDER BY s.id LIMIT 3",
-            ADAPTERS[adapter]["keyword"], store_ids)
-    if not rows:
-        rows = await connection.fetch(
-            f"""SELECT {columns} FROM v2_stores s JOIN v2_retailers r ON r.id=s.retailer_id
-                WHERE {chain} AND EXISTS (SELECT 1 FROM v2_price_observations o WHERE o.store_id=s.id AND NOT o.superseded AND o.source<>'third_party')
-                ORDER BY s.id LIMIT 3""", ADAPTERS[adapter]["keyword"])
-    if len(rows) != 1:
-        return None, "store_unknown" if not rows else "store_ambiguous"
-    return {key: rows[0][key] for key in ("id", "name", "city", "postal_code", "retailer")}, None
+class ReadingCreate(Browser):
+    lease: UUID
+    product_id: Identifier
+    store_id: Identifier
+    store_key: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,100}$")
+    ean: str = Field(pattern=r"^([0-9]{8}|[0-9]{12,14})$")
+    currency: Literal["EUR"]
+    price: Decimal = Field(gt=0, lt=10000, max_digits=7, decimal_places=2)
+    available: bool = Field(strict=True)
 
 
-class PlanRequest(BaseModel):
-    adapter: Adapter
-    product_ids: list[int] = Field(min_length=1, max_length=MAX_PLAN_PRODUCTS)
-    store_ids: list[int] = Field(default_factory=list, max_length=50)
+@lru_cache(maxsize=64)
+def _adapters(store_id: int, connector: str, revision: str, version: str) -> list[Adapter]:
+    _, item = pinned_extension(store_id, connector, revision, version)
+    return BrowserPackage.model_validate(item["extension"]).adapters
 
-    @field_validator("product_ids", "store_ids")
-    @classmethod
-    def bounded(cls, ids: list[int]) -> list[int]:
-        if any(not 1 <= value <= MAX_BIGINT for value in ids):
-            raise ValueError("Produit invalide.")
-        return list(dict.fromkeys(ids))
+
+async def _active(connection, payload: Browser) -> list[Adapter]:
+    # The installation is checked even when the immutable revision metadata is cached.
+    store_id = await connection.fetchval(
+        """SELECT store_id FROM v2_connector_installations WHERE connector_id=$1
+           AND kind='extension' AND enabled AND commit_sha=$2 AND version=$3 FOR SHARE""",
+        payload.connector_id, payload.revision, payload.version)
+    if store_id is None:
+        raise HTTPException(409, "Version de l’extension inactive. Vérifiez les paramètres.")
+    try:
+        return await asyncio.to_thread(_adapters, store_id, payload.connector_id, payload.revision, payload.version)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(503, "Extension indisponible.") from exc
+
+
+async def _targets(connection, adapters: list[Adapter], store_ids: list[int]):
+    """Require a known outlet ID or an exact, unambiguous directory match, never a town alone."""
+    rows = await connection.fetch(
+        """SELECT s.id,s.name,s.city,s.postal_code,s.external_store_id,r.name AS retailer,g.name AS group_name
+           FROM v2_stores s JOIN v2_retailers r ON r.id=s.retailer_id
+           JOIN v2_retailer_groups g ON g.id=r.group_id
+           WHERE s.id=ANY($1) AND s.active AND NOT EXISTS (
+               SELECT 1 FROM v2_content_merges m WHERE m.kind='store' AND m.from_id=s.id)
+           AND (s.osm_id IS NOT NULL OR EXISTS (SELECT 1 FROM v2_price_observations o WHERE o.store_id=s.id))
+           ORDER BY s.id""", store_ids)
+    for row in rows:
+        matches = []
+        for adapter in adapters:
+            if adapter.retailer.casefold() not in (row["retailer"].casefold(), row["group_name"].casefold()):
+                continue
+            external = row["external_store_id"]
+            if external and not adapter.stores:
+                # The same bounded key format is required in jobs and readings.
+                if re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", external):
+                    matches.append((adapter, external))
+            for outlet in adapter.stores:
+                if external:
+                    exact = external == outlet.key
+                else:
+                    exact = all(name_key(row[field] or "") == name_key(getattr(outlet, field)) != ""
+                                for field in ("name", "city", "postal_code"))
+                if exact:
+                    matches.append((adapter, outlet.key))
+        if len(matches) == 1:
+            yield row, *matches[0]
+
+
+async def _reserve(connection, payload, user_id, store_id, adapter, key):
+    # Both successes and in-flight requests occupy the same unique product/store/channel row.
+    # A slow tab, concurrent basket, or retry cannot overwrite a still-valid price.
+    return await connection.fetch(
+        f"""INSERT INTO v2_extension_prices AS existing
+            (product_id,store_id,sales_channel,connector_id,revision,adapter,store_key,ean,
+             lease,requested_by,expires_at)
+            SELECT p.id,$2,$3,$4,$5,$6,$7,p.data->>'ean',gen_random_uuid(),$8,now()+interval '5 minutes'
+            FROM v2_products p WHERE p.id=ANY($1::bigint[]) AND {LIVE_PRODUCT}
+              AND p.data->>'ean' ~ '^([0-9]{{8}}|[0-9]{{12,14}})$'
+              AND NOT {_FRESH} AND NOT v2_store_product_held(p.id,$2,$3)
+            ORDER BY p.id
+            ON CONFLICT(product_id,store_id,sales_channel) DO UPDATE SET
+                lease=excluded.lease,requested_by=excluded.requested_by,expires_at=excluded.expires_at,
+                connector_id=excluded.connector_id,revision=excluded.revision,adapter=excluded.adapter,
+                store_key=excluded.store_key,ean=excluded.ean,price=NULL,available=NULL,observed_at=NULL
+            WHERE existing.expires_at<=now() OR existing.ean<>excluded.ean
+              OR (existing.connector_id=excluded.connector_id AND
+                  (existing.revision<>excluded.revision OR existing.store_key<>excluded.store_key))
+              OR NOT EXISTS (SELECT 1 FROM v2_connector_installations ci WHERE ci.enabled
+                             AND ci.connector_id=existing.connector_id AND ci.commit_sha=existing.revision)
+            RETURNING product_id,ean,lease""",
+        payload.product_ids, store_id, adapter.channel, payload.connector_id, payload.revision,
+        adapter.id, key, user_id)
 
 
 @router.post("/plan")
 async def plan(payload: PlanRequest, request: Request, response: Response):
-    """The basket products that have no fresh price at the chain's store, in the order given, and that store.
-
-    `store_ids` are the stores the person chose as basket defaults; they pick the chain's store when several exist."""
+    """Plan a small batch at a single selected store. The browser asks again for the remaining stores."""
     _secure_write(request)
     response.headers["Cache-Control"] = "no-store"
     connection = await _connect()
     try:
-        await _admin(connection, request)
-        store, reason = await _target_store(connection, payload.adapter, payload.store_ids)
-        if store is None:
-            return {"store": None, "items": [], "reason": reason}
-        rows = await connection.fetch(
-            f"""SELECT p.id,p.data->>'ean' AS ean,p.data->>'brand' AS brand,p.data->>'name' AS name
-                FROM unnest($1::bigint[]) WITH ORDINALITY AS wanted(id,position)
-                JOIN v2_products p ON p.id=wanted.id
-                WHERE {CURRENT_PRODUCT} AND p.data->>'ean' ~ '^([0-9]{{8}}|[0-9]{{12,14}})$'
-                  AND NOT EXISTS (SELECT 1 FROM v2_price_observations o WHERE o.product_id=p.id AND {_FRESH_READING})
-                  AND NOT v2_store_product_held(p.id,$2,$3)
-                ORDER BY wanted.position LIMIT $5""",
-            payload.product_ids, store["id"], CHANNEL, FRESH_DAYS, MAX_PLAN_ITEMS)
-        return {"store": store, "reason": None,
-                "items": [{"product_id": row["id"], "ean": row["ean"], "brand": row["brand"] or "", "name": row["name"] or ""} for row in rows]}
+        user = await _session_user(connection, request)
+        if not payload.store_ids:
+            return {"job": None}
+        if await _bump_limit(connection, f"extension-plans:{user['id']}", 3600) > 180:
+            raise HTTPException(429, "Trop de demandes de relevés.")
+        async with connection.transaction():
+            adapters = await _active(connection, payload)
+            await connection.execute("""DELETE FROM v2_extension_prices WHERE id IN
+                (SELECT id FROM v2_extension_prices WHERE expires_at<now() LIMIT 100 FOR UPDATE SKIP LOCKED)""")
+            async for store, adapter, key in _targets(connection, adapters, payload.store_ids):
+                rows = await _reserve(connection, payload, user["id"], store["id"], adapter, key)
+                if rows:
+                    # Count actual reservations, including failures and cancellations. A cache hit is free.
+                    charged = await connection.fetchval(
+                        """INSERT INTO v2_extension_budget AS b(user_id,budget_day,requested)
+                           VALUES($1,(now() AT TIME ZONE 'Europe/Paris')::date,$2)
+                           ON CONFLICT(user_id) DO UPDATE SET budget_day=excluded.budget_day,
+                             requested=excluded.requested + CASE WHEN b.budget_day=excluded.budget_day
+                                                                THEN b.requested ELSE 0 END
+                           RETURNING requested""", user["id"], len(rows))
+                    if charged > DAILY_READINGS:
+                        raise HTTPException(429, "Plafond quotidien de relevés atteint.")
+                    return {"job": {"adapter": adapter.id, "store_id": store["id"], "store_key": key,
+                                    "name": store["name"], "items": sorted(
+                                        map(dict, rows), key=lambda r: payload.product_ids.index(r["product_id"]))}}
+        return {"job": None}
     finally:
         await connection.close()
 
 
-class ReadingCreate(BaseModel):
-    adapter: Adapter
-    store_id: int = Field(ge=1, le=MAX_BIGINT)
-    product_id: int = Field(ge=1, le=MAX_BIGINT)
-    ean: str = Field(pattern=r"^\d{8,14}$")
-    outcome: Literal["price", "not_sold"]
-    price: Decimal | None = Field(default=None, gt=0, lt=10000, max_digits=7, decimal_places=2)
-    available: bool = True
-    source_url: str | None = Field(default=None, max_length=1000)
-    title: str | None = Field(default=None, max_length=300)
-
-    @field_validator("title")
-    @classmethod
-    def clean_title(cls, value: str | None) -> str | None:
-        value = " ".join(value.split()) if value else None
-        return value or None
-
-
 @router.post("/readings", status_code=201)
 async def record_reading(payload: ReadingCreate, request: Request, response: Response):
-    """One reading by the extension: a price at the store, or the product is not sold there."""
     _secure_write(request)
     response.headers["Cache-Control"] = "no-store"
-    if (payload.outcome == "price") != (payload.price is not None):
-        raise HTTPException(status_code=422, detail="Un prix est exigé pour un relevé de prix, et lui seul.")
-    host = ADAPTERS[payload.adapter]["host"]
-    if payload.source_url is not None and (not payload.source_url.startswith(host) or re.search(r"\s", payload.source_url)):
-        raise HTTPException(status_code=422, detail="Adresse de la fiche invalide.")
     connection = await _connect()
     try:
-        user = await _admin(connection, request)
-        if await _bump_limit(connection, f"extension-readings:{user['id']}", 3600) > READINGS_PER_HOUR:
-            raise HTTPException(status_code=429, detail="Trop de relevés par l’extension. Réessayez plus tard.")
+        user = await _session_user(connection, request)
+        if await _bump_limit(connection, f"extension-readings:{user['id']}", 3600) > 600:
+            raise HTTPException(429, "Trop de relevés.")
         async with connection.transaction():
-            store = await connection.fetchrow(
-                "SELECT s.id,s.retailer_id,r.name AS retailer FROM v2_stores s JOIN v2_retailers r ON r.id=s.retailer_id "
-                "WHERE s.id=$1 AND s.active", payload.store_id)
-            if store is None or ADAPTERS[payload.adapter]["keyword"] not in store["retailer"].lower():
-                raise HTTPException(status_code=422, detail="Ce magasin n’est pas celui de l’enseigne lue.")
-            product = await connection.fetchrow(f"SELECT p.data FROM v2_products p WHERE p.id=$1 AND {CURRENT_PRODUCT}", payload.product_id)
-            if product is None:
-                raise HTTPException(status_code=422, detail="Le code-barres ne correspond pas à ce produit.")
-            ean = decoded(product["data"]).get("ean", "")
-            if not isinstance(ean, str) or not _same_ean(ean, payload.ean):
-                raise HTTPException(status_code=422, detail="Le code-barres ne correspond pas à ce produit.")
-            fresh = await connection.fetchval(
-                f"SELECT EXISTS(SELECT 1 FROM v2_price_observations o WHERE o.product_id=$1 AND {_FRESH_READING})",
-                payload.product_id, payload.store_id, CHANNEL, FRESH_DAYS)
-            if fresh:
-                return {"saved": False, "reason": "fresh"}
-            provider = payload.adapter
-            if payload.outcome == "not_sold":
-                await connection.execute("SELECT v2_mark_store_product_discontinued($1,$2,$3)", payload.product_id, payload.store_id, CHANNEL)
-                await logbook.log_event(connection, "connector.reading.finished", connector=provider, product_id=payload.product_id, outcome="not_found")
-                return {"saved": False, "reason": "not_sold"}
-            await connection.execute("UPDATE v2_stores SET supports_drive=true WHERE id=$1 AND NOT supports_drive", payload.store_id)
-            offer_id = await connection.fetchval(
-                "INSERT INTO v2_offers(retailer_id,store_id,source_kind,source_provider,channel,external_product_id,title,ean,price_amount,"
-                "available,product_url,collected_at) VALUES($1,$2,'connector',$3,$10,$4,$5,$6,$7,$8,$9,now()) RETURNING id",
-                store["retailer_id"], payload.store_id, provider, payload.ean, payload.title or payload.ean, payload.ean,
-                payload.price, payload.available, payload.source_url, CHANNEL)
-            await connection.execute(
-                "INSERT INTO v2_offer_product_links(offer_id,product_id,link_type,confidence,verified,note) "
-                "VALUES($1,$2,'ean',1,true,'EAN exact lu sur la fiche par l’extension du navigateur')", offer_id, payload.product_id)
-            await connection.execute(
-                "INSERT INTO v2_price_observations(product_id,retailer_id,store_id,offer_id,source,source_provider,price,available,"
-                "observed_at,sales_channel,source_url,capture_ean) VALUES($1,$2,$3,$4,'connector',$5,$6,$7,now(),$10,$8,$9)",
-                payload.product_id, store["retailer_id"], payload.store_id, offer_id, provider, payload.price, payload.available,
-                payload.source_url, payload.ean, CHANNEL)
-            await connection.execute("SELECT v2_clear_store_product_status($1,$2,$3)", payload.product_id, payload.store_id, CHANNEL)
-            await logbook.log_event(connection, "connector.reading.finished", connector=provider, product_id=payload.product_id, outcome="complete")
-        return {"saved": True, "reason": None}
+            adapters = await _active(connection, payload)
+            async for store, adapter, key in _targets(connection, adapters, [payload.store_id]):
+                if key != payload.store_key:
+                    break
+                saved = await connection.fetchval(
+                    f"""UPDATE v2_extension_prices e SET price=$4,available=$5,observed_at=now(),
+                            requested_by=NULL,lease=NULL,expires_at=now()+interval '48 hours'
+                        FROM v2_products p WHERE e.lease=$1 AND e.expires_at>now() AND e.store_id=$2
+                          AND e.sales_channel=$3 AND e.requested_by=$6 AND e.connector_id=$7
+                          AND e.revision=$8 AND e.adapter=$9 AND e.store_key=$10
+                          AND e.product_id=$11 AND e.ean=$12 AND p.id=e.product_id AND p.data->>'ean'=e.ean
+                          AND {LIVE_PRODUCT} AND NOT {_FRESH} AND NOT v2_store_product_held(p.id,$2,$3)
+                        RETURNING true""",
+                    payload.lease, store["id"], adapter.channel, payload.price, payload.available, user["id"],
+                    payload.connector_id, payload.revision, adapter.id, key, payload.product_id, payload.ean)
+                if saved:
+                    return {"saved": True}
+            raise HTTPException(409, "Relevé expiré ou différent de la demande.")
+    finally:
+        await connection.close()
+
+
+class Release(BaseModel):
+    leases: list[UUID] = Field(min_length=1, max_length=BATCH_SIZE)
+
+
+@router.post("/release")
+async def release(payload: Release, request: Request):
+    """Free only this user's unfinished reservations when their selection changes."""
+    _secure_write(request)
+    connection = await _connect()
+    try:
+        user = await _session_user(connection, request)
+        await connection.execute(
+            "DELETE FROM v2_extension_prices WHERE lease=ANY($1::uuid[]) AND requested_by=$2 AND price IS NULL",
+            payload.leases, user["id"])
+        return {"released": True}
     finally:
         await connection.close()

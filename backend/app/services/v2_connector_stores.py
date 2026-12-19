@@ -18,6 +18,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from app.services.v2_extension_packages import read_bookmarklet, read_package
+
 
 _REPO = re.compile(r"^https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?$")
 _ID = re.compile(r"^[a-z][a-z0-9_-]{1,63}$")
@@ -137,12 +139,22 @@ def validate_catalog(root: Path) -> list[dict]:
             raise ValueError("Version numérique de connecteur requise.")
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
             raise ValueError("Nom de connecteur invalide.")
-        entry = f"connectors/{identifier}/entry.py"
-        entry_path = root / entry
-        if (not entry_path.is_file() or entry_path.is_symlink()
-                or not entry_path.resolve().is_relative_to(root.resolve())
-                or entry_path.stat().st_size > 200_000):
-            raise ValueError(f"Code d’entrée absent ou invalide pour {identifier}.")
+        kind = item.get("type", "server")
+        if kind == "extension":
+            read_package(root, item)
+            if item["extension"].get("bookmarklet"):
+                read_bookmarklet(root, item)
+            target = {"type": kind, "extension": item["extension"]}
+        elif kind == "server":
+            entry = f"connectors/{identifier}/entry.py"
+            entry_path = root / entry
+            if (not entry_path.is_file() or entry_path.is_symlink()
+                    or not entry_path.resolve().is_relative_to(root.resolve())
+                    or entry_path.stat().st_size > 200_000):
+                raise ValueError(f"Code d’entrée absent ou invalide pour {identifier}.")
+            target = {"entry": entry, "type": kind}
+        else:
+            raise ValueError("Type de connecteur inconnu.")
         changes = item.get("changelog")
         if not isinstance(changes, list) or not changes or len(changes) > 50:
             raise ValueError(f"Journal des versions requis pour {identifier}.")
@@ -161,24 +173,29 @@ def validate_catalog(root: Path) -> list[dict]:
             raise ValueError("Compatibilité de restauration invalide.")
         seen.add(identifier)
         result.append({"id": identifier, "name": name.strip(), "version": version,
-                       "entry": entry, "changelog": changes,
+                       **target, "changelog": changes,
                        "rollback_supported": rollback_supported})
     return result
 
 
-def _fetch_sync(store_id: int, repository: str, private: bool) -> tuple[str, list[dict]]:
+def _fetch_sync(store_id: int, repository: str, private: bool, *, development: bool = False) -> tuple[str, list[dict]]:
     public_url, ssh_url = repository_url(repository)
+    branch_args = ["--single-branch", "--branch=dev", "--no-tags"] if development else []
     directory = store_dir(store_id)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="fetch-", dir=directory) as temporary:
         root = Path(temporary) / "source"
         try:
             subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--depth=1",
-                            ssh_url if private else public_url, str(root)],
+                            *branch_args, ssh_url if private else public_url, str(root)],
                            env=_git_env(store_id, private), check=True, capture_output=True, timeout=90)
-            commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
+            # clone --branch also accepts tags. Require a real dev branch.
+            ref = "refs/heads/dev" if development else "HEAD"
+            commit = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", ref],
                                     check=True, capture_output=True, text=True, timeout=10).stdout.strip()
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            if development:
+                raise ValueError("Impossible de récupérer la branche dev. Vérifiez son existence et l’accès au dépôt.") from exc
             raise ValueError("Impossible de récupérer le dépôt GitHub avec cet accès.") from exc
         if not _SHA.fullmatch(commit):
             raise ValueError("Révision Git invalide.")
@@ -191,9 +208,20 @@ def _fetch_sync(store_id: int, repository: str, private: bool) -> tuple[str, lis
         return commit, catalog
 
 
-async def fetch_store(store_id: int, repository: str, private: bool) -> tuple[str, list[dict]]:
+async def fetch_store(store_id: int, repository: str, private: bool, *, development: bool = False) -> tuple[str, list[dict]]:
     async with _fetch_lock:
-        return await asyncio.to_thread(_fetch_sync, store_id, repository, private)
+        return await asyncio.to_thread(_fetch_sync, store_id, repository, private, development=development)
+
+
+def pinned_extension(store_id: int, connector_id: str, commit: str, version: str) -> tuple[Path, dict]:
+    """Always use the installed checkout, even after a more recent catalogue fetch."""
+    if not _ID.fullmatch(connector_id) or not _SHA.fullmatch(commit):
+        raise ValueError("Connecteur ou révision invalide.")
+    root = store_dir(store_id) / "revisions" / commit
+    item = next((c for c in validate_catalog(root) if c["id"] == connector_id), None)
+    if not item or item["type"] != "extension" or item["version"] != version:
+        raise ValueError("Extension incompatible ou absente.")
+    return root, item
 
 
 def load_installed(store_id: int, connector_id: str, commit: str):

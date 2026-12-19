@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { requestBasketConnectorRefresh } from "./v2-connector-refresh";
 import {
   NoCreditsError, SignedOutError, balanceText, fetchBasketPrices, readBasketCredits, shortText, spendable,
   type BasketCredits,
@@ -31,7 +30,7 @@ export type SharedPriceSource = { basketId: number; pricesAt: string | null; lin
  * For a shared basket the result is the basket's: the member who fetches pays, every member sees it (and
  * keeps a copy for offline use), without spending credits.
  */
-export function useBasketPrices(userId: number | null, items: readonly BasketItem[], afterFetch?: (productIds: number[]) => void, shared?: SharedPriceSource) {
+export function useBasketPrices(userId: number | null, items: readonly BasketItem[], shared?: SharedPriceSource) {
   const basketId = shared?.basketId;
   const scope = `${userId ?? ""}:${basketId ?? ""}`;
   const [owner, setOwner] = useState(scope);
@@ -78,7 +77,7 @@ export function useBasketPrices(userId: number | null, items: readonly BasketIte
   const sharedResult = useMemo(() => serverPrices && lines && userId && basketId
     ? sharedSnapshot(serverPrices, lines, basketItemKey, { userId, basketId }) : null, [serverPrices, lines, userId, basketId]);
 
-  const fetchPrices = useCallback(async (quiet = false) => {
+  const fetchPrices = useCallback(async () => {
     if (!userId || busy.current || !fetchedItems(items).length) return;
     if (!navigator.onLine) {
       setState({ phase: "error", message: "Hors ligne : les prix ne peuvent pas être récupérés. Aucun crédit n’a été dépensé." });
@@ -88,7 +87,6 @@ export function useBasketPrices(userId: number | null, items: readonly BasketIte
     setState({ phase: "loading" });
     const sent = fetchedItems(items);
     try {
-      let concrete: number[];
       let paid: BasketCredits;
       if (basketId) {
         const result = await fetchSharedBasketPrices(basketId, sent.length);
@@ -96,9 +94,6 @@ export function useBasketPrices(userId: number | null, items: readonly BasketIte
         if (current.current !== scope) return;
         setServerPrices(result.prices);
         paid = result.credits;
-        const { lines: fetched, line_ids: ids } = result.prices.content;
-        const productLines = new Set((lines ?? []).filter(line => line.kind === "product").map(line => line.id));
-        concrete = fetched.flatMap((line, index) => productLines.has(ids[index]) ? line.product_ids : []);
       } else {
         const result = await fetchBasketPrices(sent);
         const next = snapshotFromFetch(userId, sent, result);
@@ -106,16 +101,11 @@ export function useBasketPrices(userId: number | null, items: readonly BasketIte
         if (current.current !== scope) return;
         setSnapshot(next);
         paid = result.credits;
-        concrete = sent.flatMap((item, index) => "kind" in item ? [] : result.lines[index].product_ids);
       }
       setCredits(paid);
       const everyone = basketId ? " Tous les membres du panier partagé les voient." : "";
       setState({ phase: "done", message: "Prix récupérés." + everyone + " " + (paid.unlimited ? "Crédits illimités."
         : spendable(paid) ? balanceText(paid) + "." : "Plus de crédit aujourd’hui.") });
-      if (concrete.length && !quiet) {
-        void requestBasketConnectorRefresh(concrete);
-        afterFetch?.(concrete);
-      }
     } catch (error) {
       if (current.current !== scope) return;
       if (error instanceof NoCreditsError) {
@@ -128,7 +118,7 @@ export function useBasketPrices(userId: number | null, items: readonly BasketIte
         readBasketCredits().then(value => { if (current.current === scope) setCredits(value); }).catch(() => { /* keep the last balance */ });
       }
     } finally { busy.current = false; }
-  }, [userId, items, afterFetch, basketId, scope, lines]);
+  }, [userId, items, basketId, scope]);
 
   return {
     snapshot: basketId ? sharedResult : snapshot, credits, state, fetchPrices,

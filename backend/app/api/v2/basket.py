@@ -125,7 +125,27 @@ async def _latest_prices(connection, product_ids: list[int]) -> dict[int, dict]:
                        o.source_provider,o.available,o.correction_status,
                        r.name AS retailer,s.name AS store_name,
                        s.id AS store_id,s.city,s.postal_code,s.online
-                FROM v2_price_observations o
+                FROM (
+                    SELECT id,product_id,store_id,retailer_id,price,observed_at,sales_channel,
+                           source_provider,available,correction_status,superseded
+                    FROM v2_price_observations WHERE product_id=ANY($1)
+                    UNION ALL
+                    SELECT -e.id,e.product_id,e.store_id,es.retailer_id,e.price,e.observed_at,
+                           e.sales_channel,'browser_extension',e.available,NULL,false
+                    FROM v2_extension_prices e
+                    JOIN v2_products ep ON ep.id=e.product_id AND ep.data->>'ean'=e.ean
+                    JOIN v2_stores es ON es.id=e.store_id
+                    JOIN v2_connector_installations ci ON ci.connector_id=e.connector_id AND ci.enabled
+                         AND ci.kind='extension' AND ci.commit_sha=e.revision
+                    WHERE e.product_id=ANY($1) AND e.price IS NOT NULL AND e.expires_at>now()
+                      AND (es.external_store_id IS NULL OR es.external_store_id=e.store_key)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM v2_price_observations verified
+                          WHERE verified.product_id=e.product_id AND verified.store_id=e.store_id
+                            AND verified.sales_channel=e.sales_channel AND NOT verified.superseded
+                            AND verified.merge_duplicate_of_id IS NULL
+                            AND verified.observed_at>=now()-interval '7 days')
+                ) o
                 JOIN v2_retailers r ON r.id=o.retailer_id
                 JOIN v2_stores s ON s.id=o.store_id
                 WHERE o.product_id=ANY($1) AND NOT o.superseded AND s.active

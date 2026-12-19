@@ -8,15 +8,16 @@ import logging
 import shutil
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
-from app.api.v2.auth import _bump_limit, _connect, _limit_key, _secure_write
-from app.api.v2.setup import _require_admin
+from app.api.v2.auth import _bump_limit, _connect, _limit_key, _secure_write, _session_user
+from app.services.v2_extension_packages import read_package, read_bookmarklet
+from app.api.v2.setup import _dev, _require_admin
 from app.services import v2_logbook as logbook
 from app.services.v2_connector_stores import (
     fetch_store, generate_key, key_path, load_installed, public_key,
-    repository_url, save_key, store_dir, validate_catalog,
+    pinned_extension, repository_url, save_key, store_dir, validate_catalog,
 )
 
 router = APIRouter(prefix="/api/v2/connector-stores", tags=["v2-connector-stores"])
@@ -96,6 +97,29 @@ async def _installed_module(store_id: int, connector_id: str, commit: str):
     return await asyncio.to_thread(load_installed, store_id, connector_id, commit)
 
 
+async def _check_revision(connection, store_id: int, connector_id: str, commit: str, kind: str, version: str):
+    # Serialize competing activations. An explicit conflict works in both directions,
+    # including a legacy collector that polls even with an empty queue.
+    await connection.execute("SELECT pg_advisory_xact_lock(218914074)")
+    active = await connection.fetch(
+        """SELECT store_id,connector_id,commit_sha,kind,version FROM v2_connector_installations
+           WHERE enabled AND connector_id<>$1""", connector_id)
+    conflicts = []
+    if kind == "extension":
+        _, item = await asyncio.to_thread(pinned_extension, store_id, connector_id, commit, version)
+        conflicts = item["extension"].get("conflicts", [])
+    for other in active:
+        incompatible = other["connector_id"] in conflicts
+        if other["kind"] == "extension":
+            _, item = await asyncio.to_thread(pinned_extension, other["store_id"], other["connector_id"],
+                                              other["commit_sha"], other["version"])
+            incompatible |= connector_id in item["extension"].get("conflicts", [])
+        if incompatible:
+            raise HTTPException(409, f"Désactivez d’abord le connecteur {other['connector_id']} pour éviter les doublons.")
+    if kind == "server":
+        return await _installed_module(store_id, connector_id, commit)
+
+
 def _catalog(raw):
     return raw if isinstance(raw, list) else json.loads(raw)
 
@@ -120,7 +144,7 @@ async def _list(connection):
         public = await asyncio.to_thread(public_key, row["id"]) if row["private"] and has_key else None
         result.append({"id": row["id"], "name": row["name"], "repository": row["repository"],
                        "private": row["private"], "has_key": has_key,
-                       "public_key": public,
+                       "public_key": public, "can_fetch_dev": _dev(),
                        "catalog": _catalog(row["catalog"]), "fetched_commit": row["fetched_commit"],
                        "fetched_at": row["fetched_at"], "installations": by_store.get(row["id"], [])})
     return {"stores": result}
@@ -141,20 +165,49 @@ async def installed_versions():
     connection = await _connect()
     try:
         rows = await connection.fetch(
-            "SELECT store_id,connector_id,version,commit_sha,enabled "
+            "SELECT store_id,connector_id,version,commit_sha,enabled,kind "
             "FROM v2_connector_installations ORDER BY connector_id")
         items = []
         for row in rows:
             root = store_dir(row["store_id"]) / "revisions" / row["commit_sha"]
             try:
-                item = next(part for part in validate_catalog(root)
+                catalog = await asyncio.to_thread(validate_catalog, root)
+                item = next(part for part in catalog
                             if part["id"] == row["connector_id"])
             except (OSError, ValueError, StopIteration):
                 continue
             items.append({"id": item["id"], "name": item["name"],
                           "version": row["version"], "enabled": row["enabled"],
+                          "minimum_version": item.get("extension", {}).get("minimum_version", row["version"]),
+                          "revision": row["commit_sha"] if row["kind"] == "extension" else None,
+                          "type": row["kind"], "bookmarklet": item.get("extension", {}).get("bookmarklet", False),
                           "changelog": item["changelog"]})
         return {"connectors": items}
+    finally:
+        await connection.close()
+
+
+@router.get("/{connector_id}/extension")
+async def extension_assets(connector_id: str, request: Request, response: Response, bookmarklet: bool = False):
+    """No client-supplied path, revision, or arbitrary repository file is ever served."""
+    response.headers["Cache-Control"] = "private, no-store"
+    connection = await _connect()
+    try:
+        await _session_user(connection, request)
+        row = await connection.fetchrow(
+            "SELECT store_id,commit_sha,version FROM v2_connector_installations "
+            "WHERE connector_id=$1 AND kind='extension' AND enabled", connector_id)
+        if not row:
+            raise HTTPException(404, "Extension inactive ou absente.")
+        try:
+            root, item = await asyncio.to_thread(
+                pinned_extension, row["store_id"], connector_id, row["commit_sha"], row["version"])
+            if bookmarklet and not item["extension"].get("bookmarklet"):
+                raise HTTPException(404, "Favori absent.")
+            package = await asyncio.to_thread(read_bookmarklet if bookmarklet else read_package, root, item)
+            return {**package, "revision": row["commit_sha"]}
+        except (OSError, ValueError) as exc:
+            raise HTTPException(503, "Extension indisponible.") from exc
     finally:
         await connection.close()
 
@@ -224,14 +277,17 @@ async def create_key(store_id: int, request: Request):
 
 
 @router.post("/{store_id}/refresh")
-async def refresh_store(store_id: int, request: Request):
+async def refresh_store(store_id: int, request: Request, branch: Literal["dev"] | None = None):
     _secure_write(request)
     await _require_admin(request)
+    if branch == "dev" and not _dev():
+        raise HTTPException(403, "Le catalogue dev est réservé aux instances de développement.")
     connection = await _connect()
     try:
         store = await _store(connection, store_id)
         try:
-            commit, catalog = await fetch_store(store_id, store["repository"], store["private"])
+            commit, catalog = await fetch_store(store_id, store["repository"], store["private"],
+                                                development=branch == "dev")
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         await connection.execute(
@@ -297,8 +353,11 @@ async def change_installation(store_id: int, connector_id: str, payload: Install
                     raise HTTPException(status_code=409, detail="État d’installation inattendu.")
                 if current and tuple(map(int, item["version"].split("."))) <= tuple(map(int, current["version"].split("."))):
                     raise HTTPException(status_code=409, detail="Une mise à jour exige une version de connecteur supérieure.")
+                kind = item.get("type", "server")
+                if current and current["kind"] != kind:
+                    raise HTTPException(409, "Un changement de type exige une réinstallation.")
                 try:
-                    module = await _installed_module(store_id, connector_id, store["fetched_commit"])
+                    module = await _check_revision(connection, store_id, connector_id, store["fetched_commit"], kind, item["version"])
                 except _LOAD_ERRORS as exc:
                     logger.warning("Connector validation failed: %s", type(exc).__name__)
                     raise HTTPException(status_code=422, detail="Code du connecteur incompatible ou introuvable.") from exc
@@ -316,8 +375,8 @@ async def change_installation(store_id: int, connector_id: str, payload: Install
                         current["commit_sha"] if item["rollback_supported"] else None, connector_id)
                 else:
                     await connection.execute(
-                        "INSERT INTO v2_connector_installations(connector_id,store_id,version,commit_sha) "
-                        "VALUES($1,$2,$3,$4)", connector_id, store_id, item["version"], store["fetched_commit"])
+                        "INSERT INTO v2_connector_installations(connector_id,store_id,version,commit_sha,kind) "
+                        "VALUES($1,$2,$3,$4,$5)", connector_id, store_id, item["version"], store["fetched_commit"], kind)
                     # A connector that paused itself keeps that state in its own tables across an
                     # uninstall. A fresh installation is enabled, so let it resume like an enable does.
                     await _resume(connection, module)
@@ -325,7 +384,7 @@ async def change_installation(store_id: int, connector_id: str, payload: Install
                 if not current or not current["previous_commit"]:
                     raise HTTPException(status_code=409, detail="Aucune version précédente disponible.")
                 try:
-                    await _installed_module(store_id, connector_id, current["previous_commit"])
+                    await _check_revision(connection, store_id, connector_id, current["previous_commit"], current["kind"], current["previous_version"])
                 except _LOAD_ERRORS as exc:
                     raise HTTPException(status_code=422, detail="Version précédente indisponible.") from exc
                 await connection.execute(
@@ -338,7 +397,7 @@ async def change_installation(store_id: int, connector_id: str, payload: Install
                     raise HTTPException(status_code=404, detail="Connecteur non installé.")
                 if payload.action == "enable" and not current["enabled"]:
                     try:
-                        module = await _installed_module(store_id, connector_id, current["commit_sha"])
+                        module = await _check_revision(connection, store_id, connector_id, current["commit_sha"], current["kind"], current["version"])
                     except _LOAD_ERRORS as exc:
                         raise HTTPException(status_code=422, detail="Code du connecteur indisponible.") from exc
                     await _resume(connection, module)
@@ -356,7 +415,7 @@ async def _settings_hook(
     """The installed connector's settings hook; pass `commit` when the caller already read the installation."""
     if commit is None:
         row = await connection.fetchrow(
-            "SELECT commit_sha FROM v2_connector_installations WHERE store_id=$1 AND connector_id=$2",
+            "SELECT commit_sha FROM v2_connector_installations WHERE store_id=$1 AND connector_id=$2 AND kind='server'",
             store_id,
             connector_id,
         )
@@ -410,7 +469,7 @@ async def update_connector_settings(
             # switched while its settings hook runs.
             row = await connection.fetchrow(
                 "SELECT commit_sha FROM v2_connector_installations "
-                "WHERE store_id=$1 AND connector_id=$2 FOR UPDATE",
+                "WHERE store_id=$1 AND connector_id=$2 AND kind='server' FOR UPDATE",
                 store_id,
                 connector_id,
             )
@@ -476,7 +535,7 @@ async def enqueue_installed(
     connection, connector_id: str, product_id: int, *, basket: bool = False
 ) -> str:
     row = await connection.fetchrow(
-        "SELECT store_id,commit_sha FROM v2_connector_installations WHERE connector_id=$1 AND enabled",
+        "SELECT store_id,commit_sha FROM v2_connector_installations WHERE connector_id=$1 AND enabled AND kind='server'",
         connector_id)
     if not row:
         return "disabled"
@@ -492,7 +551,7 @@ async def enqueue_installed(
 async def page_product_statuses(connection, connector_id: str, product_ids: list[int]) -> dict[str, dict]:
     """Read an installed connector's optional, database-only price-page status hook."""
     row = await connection.fetchrow(
-        "SELECT store_id,commit_sha FROM v2_connector_installations WHERE connector_id=$1 AND enabled",
+        "SELECT store_id,commit_sha FROM v2_connector_installations WHERE connector_id=$1 AND enabled AND kind='server'",
         connector_id,
     )
     fallback = {str(product_id): _unranked("disabled") for product_id in product_ids}
@@ -547,7 +606,7 @@ async def _admit_refresh(
     shared_limit = PAGE_REFRESH_REQUESTS_PER_HOUR if page else REFRESH_REQUESTS_PER_HOUR
     async with connection.transaction():
         installed = await connection.fetchval(
-            "SELECT 1 FROM v2_connector_installations WHERE connector_id=$1 AND enabled",
+            "SELECT 1 FROM v2_connector_installations WHERE connector_id=$1 AND enabled AND kind='server'",
             connector_id)
         if not installed:
             return None
@@ -688,7 +747,7 @@ async def connector_worker() -> None:
             connection = await _connect()
             try:
                 rows = await connection.fetch(
-                    "SELECT store_id,connector_id,commit_sha FROM v2_connector_installations WHERE enabled")
+                    "SELECT store_id,connector_id,commit_sha FROM v2_connector_installations WHERE enabled AND kind='server'")
             finally:
                 await connection.close()
             for row in rows:

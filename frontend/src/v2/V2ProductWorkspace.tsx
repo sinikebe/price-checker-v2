@@ -9,7 +9,6 @@ import V2OffPanel, { OffDetails } from "./V2OffPanel";
 import { useOffProduct, type OffRead } from "./useOffProduct";
 import { OFF_PRODUCT_PAGE } from "./v2-off-browser";
 import V2PriceHistory from "./V2PriceHistory";
-import V2ExtensionPriceButton from "./V2ExtensionPriceButton";
 import V2PriceDraftInbox from "./V2PriceDraftInbox";
 import V2ReportControl from "./V2ReportControl";
 import V2ModerationPanel from "./V2ModerationPanel";
@@ -452,7 +451,6 @@ function Detail({ mode, id, user, onLogout }: Props) {
     </div>
     <nav className="v2-workspace-subnav"><Link to={"/v2/produits/" + id}>Fiche</Link><Link to={"/v2/produits/" + id + "/historique"}>Historique</Link></nav>
     {/* Prices first: they are what most visits come for; the full sheet follows. */}
-    {mode !== "history" && id && !product.successor_id && !product.merged_to_id && <V2ExtensionPriceButton key={`ext:${id}:${user?.id ?? "visitor"}`} productId={id} ean={d.ean} user={user} />}
     {mode !== "history" && id && <V2PriceHistory key={`${id}:${user?.id ?? "visitor"}`} productId={id} user={user} current={!product.successor_id} />}
     {mode === "history" ? <div className="v2-workspace-card"><h2>Historique des modifications</h2>
       {!events ? <p>Chargement…</p> : events.length === 0 ? <p>Aucune modification.</p> : events.map(event =>

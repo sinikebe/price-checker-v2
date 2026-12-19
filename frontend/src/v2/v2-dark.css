@@ -144,7 +144,6 @@ html[data-v2-theme="dark"] .v2-auth-legal,
 html[data-v2-theme="dark"] .v2-install-message,
 html[data-v2-theme="dark"] .v2-price-draft-inbox h2 span,
 html[data-v2-theme="dark"] .v2-price-draft-inbox-list small,
-html[data-v2-theme="dark"] .v2-extension-product p,
 html[data-v2-theme="dark"] .v2-barcode-search small { color: var(--v2-muted); }
 html[data-v2-theme="dark"] .v2-setup label,
 html[data-v2-theme="dark"] .v2-setup-provider legend,

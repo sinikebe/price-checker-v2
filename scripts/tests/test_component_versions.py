@@ -24,7 +24,6 @@ class ComponentVersionsTests(unittest.TestCase):
 
     def test_bookmarklet_files_require_their_own_version(self):
         self.assertEqual(classify([
-            "frontend/src/v2/bookmarklet-capture.js",
             "frontend/src/v2/V2CapturePage.tsx",
             "frontend/src/v2/v2-capture.css",
         ]), {"application", "products", "bookmarklet"})
@@ -91,8 +90,8 @@ class ComponentVersionsTests(unittest.TestCase):
         ]), {"application"})
 
     def test_extension_and_image_context_files_are_versioned(self):
-        # The settings page hands the extension out from the web bundle.
-        self.assertEqual(classify(["frontend/browser-extension/carrefour-parse.js"]), {"application"})
+        self.assertEqual(classify(["frontend/src/v2/v2-extension-files.ts",
+                                   "backend/app/services/v2_extension_packages.py"]), {"application"})
         self.assertEqual(classify(["backend/.dockerignore"]), {"deployment", "application"})
         with self.assertRaisesRegex(ValueError, "future.js"):
             classify(["frontend/browser-extension/adapters/future.js"])  # no rule reaches a subfolder yet

@@ -40,7 +40,7 @@ export default function V2SettingsPage({ user, tabSlug, onAccountDeleted, onLogo
 
   function panel(id: SettingsTabId, active: boolean): ReactNode {
     switch (id) {
-      case "general": return <V2SettingsGeneral />;
+      case "general": return <><V2SettingsGeneral />{user && <V2ExtensionDownload active={active} key={user.id} />}</>;
       case "account": return user && <><V2CreditsAccount key={`credits-account-${user.id}`} /><V2SiteFilterSettings key={`site-filter-${user.id}`} /><V2SettingsAccount user={user} onDeleted={cleared => {
         setDeleteNotice(cleared
           ? "Compte supprimé. Vos contenus publiés restent visibles sans votre pseudo."
@@ -51,7 +51,6 @@ export default function V2SettingsPage({ user, tabSlug, onAccountDeleted, onLogo
       case "connectors": return user?.role === "admin" && <>
         <V2ConnectorStores key={`stores-${user.id}`} />
         <V2AvailabilitySettings key={`availability-${user.id}`} />
-        <V2ExtensionDownload key={`extension-${user.id}`} />
       </>;
       case "server": return user?.role === "admin" && <>
         <V2SettingsServer userId={user.id} active={active} />

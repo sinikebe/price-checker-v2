@@ -93,7 +93,7 @@ test("texts styled for the light theme get a readable dark colour", () => {
   const cases = {
     link: [".v2-auth-switch a", ".v2-auth-back", ".v2-auth-legal a", ".v2-off-mark", ".v2-off-selected button", ".v2-price-draft-inbox-actions a"],
     muted: [".v2-auth-switch", ".v2-auth-legal", ".v2-install-message", ".v2-price-draft-inbox h2 span", ".v2-price-draft-inbox-list small",
-      ".v2-extension-product p", ".v2-stores-source", ".v2-stores-inactive"],
+      ".v2-stores-source", ".v2-stores-inactive"],
     error: [".v2-off-error", '.v2-barcode-search p[role="alert"]', '.v2-scanner-dialog p[role="alert"]', ".v2-basket-quantity small",
       ".v2-completion-store-form p"],
   };

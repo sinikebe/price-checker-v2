@@ -1621,6 +1621,60 @@
           ]
         }
       }
+    },
+    {
+      "application_version": "0.1.158",
+      "components": {
+        "application": {
+          "version": "0.1.158",
+          "notes": [
+            "Les paramètres généraux proposent les extensions de navigateur activées par un administrateur et signalent les mises à jour requises.",
+            "Sur une instance de développement, les administrateurs peuvent récupérer le catalogue de la branche dev avant de choisir les connecteurs à installer."
+          ]
+        },
+        "products": {
+          "version": "0.1.80",
+          "notes": [
+            "Consulter une fiche ou une catégorie ne déclenche plus de relevé de prix auprès des enseignes."
+          ]
+        },
+        "basket": {
+          "version": "0.1.58",
+          "notes": [
+            "Le navigateur peut relever les prix des articles ajoutés dans les magasins choisis. Le panier indique les prix partagés qui restent à vérifier."
+          ]
+        },
+        "database": {
+          "version": "0.1.62",
+          "notes": [
+            "Les prix remontés par les navigateurs sont conservés à part pendant 48 heures. Deux clients peuvent ainsi réutiliser un seul relevé."
+          ]
+        },
+        "open_food_facts": {
+          "version": "0.1.45",
+          "notes": [
+            "Un article ajouté au panier par code-barres peut aussi être soumis au relevé par navigateur."
+          ]
+        },
+        "open_prices": {
+          "version": "0.1.41",
+          "notes": [
+            "Le panier conserve la provenance des prix Open Prices et signale séparément les prix relevés par les navigateurs."
+          ]
+        },
+        "pwa": {
+          "version": "0.1.37",
+          "notes": [
+            "Les relevés du navigateur attendent le retour de la connexion. Les réglages généraux donnent accès au téléchargement de l’extension."
+          ]
+        },
+        "bookmarklet": {
+          "version": "0.1.10",
+          "notes": [
+            "Le favori est distribué par un connecteur activé. Ses enseignes compatibles et son numéro de version suivent ce connecteur."
+          ]
+        }
+      }
     }
   ]
 }

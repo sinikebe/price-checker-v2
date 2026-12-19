@@ -1,36 +1,55 @@
-import { useState } from "react";
-import V2Info from "./V2Info";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { saveBlob } from "./v2-download";
+import { activeExtensions, extensionBundle, type Connector } from "./v2-extension-files";
+import { detectExtensions, type BrowserConnector } from "./v2-extension-bridge";
 
-/** Administrator card: the browser extension, ready to load in a Chromium-based browser. */
-export default function V2ExtensionDownload() {
+export default function V2ExtensionDownload({ active }: { active: boolean }) {
+  const [items, setItems] = useState<Connector[]>([]);
+  const [installed, setInstalled] = useState<BrowserConnector[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    void Promise.all([activeExtensions(), detectExtensions()]).then(([list, browsers]) => {
+      if (live) { setItems(list); setInstalled(browsers); setError(""); }
+    }).catch(() => { if (live) setError("Impossible de charger la liste des extensions."); });
+    return () => { live = false; };
+  }, [active]);
 
-  async function download() {
+  async function download(connector: Connector) {
     if (busy) return;
     setBusy(true); setError("");
     try {
-      const [{ extensionBundle }, { makeZip }] = await Promise.all([import("./v2-extension-files"), import("./v2-zip")]);
+      const [{ makeZip }, files] = await Promise.all([import("./v2-zip"), extensionBundle(connector, window.location.origin)]);
       const encoder = new TextEncoder();
-      const zip = makeZip(extensionBundle(window.location.origin).map(file => ({ name: file.name, data: encoder.encode(file.text) })));
-      saveBlob(new Blob([zip.buffer as ArrayBuffer], { type: "application/zip" }), "price-checker-extension.zip");
+      const zip = makeZip(files.map(file => ({ name: file.name, data: encoder.encode(file.text) })));
+      saveBlob(new Blob([zip.buffer as ArrayBuffer], { type: "application/zip" }), connector.id + "-" + connector.version + ".zip");
     } catch {
-      setError("L’archive n’a pas pu être préparée.");
+      setError("L’archive n’a pas pu être préparée. Actualisez la page et réessayez.");
     } finally { setBusy(false); }
   }
-
+  if (!items.length && !error) return null;
   return <section className="v2-settings-card v2-extension-download" aria-labelledby="v2-extension-heading">
-    <h2 id="v2-extension-heading">Extension de navigateur (prototype) <V2Info>Certaines enseignes bloquent les lectures automatiques depuis un serveur. L’extension lit un prix sur le site de l’enseigne, dans votre navigateur, avec votre session et votre magasin choisi, puis le propose à cette instance. Carrefour pour l’instant. Réservé aux administrateurs.</V2Info></h2>
-    <ol className="v2-extension-steps">
-      <li>Téléchargez l’archive et décompressez-la.</li>
-      <li>Dans Chrome, Edge ou Brave : <code>chrome://extensions</code>, mode développeur, puis « Charger l’extension non empaquetée » sur le dossier décompressé.</li>
-      <li>Choisissez votre drive sur carrefour.fr dans ce navigateur, une fois. C’est tout : sur la page du panier, « Récupérer les prix » lit aussi, tout seul, les prix Carrefour qui manquent, puis rafraîchit la comparaison.</li>
-    </ol>
-    <div className="v2-settings-actions">
-      <button type="button" className="v2-button v2-button-primary" disabled={busy} onClick={() => { void download(); }}>
-        {busy ? "Préparation…" : "Télécharger l’extension"}</button>
-    </div>
-    {error && <p className="v2-schedule-error" role="alert">{error}</p>}
+    <h2 id="v2-extension-heading">Relevés par le navigateur</h2>
+    <p>Après installation, votre navigateur cherche les prix manquants de vos articles dans les magasins choisis et partage les relevés avec cette instance. Certaines enseignes utilisent le magasin actif dans votre session.</p>
+    {items.map(item => {
+      const copy = installed.find(ext => ext.connector_id === item.id);
+      return <div key={item.id}>
+        <h3>{item.name} · v{item.version}</h3>
+        {copy && <p>{copy.version === item.version && copy.revision === item.revision ? "Extension détectée" : "Mise à jour nécessaire"} · v{copy.version} (minimum v{item.minimum_version})</p>}
+        <button type="button" className="v2-button v2-button-secondary" disabled={busy} onClick={() => void download(item)}>
+          {busy ? "Préparation…" : "Télécharger l’extension"}</button>
+      </div>;
+    })}
+    {items.length > 0 && <ol className="v2-extension-steps">
+      <li>Décompressez l’archive dans un dossier permanent.</li>
+      <li>Dans Chrome, Edge ou Brave, ouvrez la page des extensions et activez le mode développeur.</li>
+      <li>Choisissez « Charger l’extension non empaquetée », sélectionnez le dossier, puis rechargez ce site.</li>
+      <li><Link to="/v2/parametres/compte">Choisissez vos magasins</Link> dans le filtre du compte, puis ajoutez un article au panier.</li>
+      <li>Pour une mise à jour, remplacez les fichiers du dossier et rechargez l’extension et ce site.</li>
+    </ol>}
+    {error && <p role="alert">{error}</p>}
   </section>;
 }

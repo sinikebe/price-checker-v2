@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import V2Info from "./V2Info";
 import { useConfirm } from "./useConfirm";
 import { V2PageFrame } from "./V2SiteHeader";
@@ -21,7 +21,7 @@ import { useStoreDirectoryLabels } from "./useStoreDirectoryLabels";
 import V2BasketResults, { ComparisonHeading } from "./V2BasketResults";
 import V2BasketToolbar, { V2BasketFetch, type BasketPanel } from "./V2BasketToolbar";
 import { basketFetchCost, useBasketPrices } from "./useBasketPrices";
-import { useExtensionRefresh } from "./useExtensionRefresh";
+import { ExtensionContext } from "./useExtensionRefresh";
 import { readBasketDefaultStores, writeBasketDefaultStores } from "./v2-basket-default-stores";
 import { currentBasketProduct } from "./v2-basket-product";
 import { decodeBasketShare, encodeBasketShare, sharedEntryItem } from "./v2-basket-share";
@@ -56,8 +56,13 @@ export default function V2BasketPage({ user, onLogout, sharedMode = false, listM
   const display = useBasketView(user?.id ?? null, sharing ? shared : null);
   // Offline, the basket and its list are read only, ticks apart.
   const readOnly = !useOnline();
-  const { advanced, mode, filters, setFilters } = display;
-  const siteFilter = useSiteFilter().filter;
+  const { advanced, mode, filters } = display;
+  const extension = useContext(ExtensionContext);
+  const setFilters = (next: typeof filters) => {
+    display.setFilters(next);
+    if (!sharing) extension.chooseStores(next.storeIds);
+  };
+  const { filter: siteFilter, active: siteSelection } = useSiteFilter();
   const toggleAdvanced = display.setAdvanced;
   const changeMode = display.setMode;
   const location = useLocation();
@@ -112,16 +117,10 @@ export default function V2BasketPage({ user, onLogout, sharedMode = false, listM
   }
 
   const userId = user?.id ?? null;
-  const refetch = useRef<(quiet?: boolean) => Promise<void>>(async () => undefined);
-  const extension = useExtensionRefresh(user);
-  const startExtension = extension.start;
-  const afterFetch = useCallback((ids: number[]) => { void startExtension(ids, () => { void refetch.current(true); }); }, [startExtension]);
   // A shared basket's prices are the basket's: fetched by one member, seen by all.
   const sharedPrices = useMemo(() => sharing && shared.sharedId ? { basketId: shared.sharedId, pricesAt: shared.basket?.prices?.fetched_at ?? null, lines: shared.lines } : undefined,
     [sharing, shared.sharedId, shared.basket?.prices?.fetched_at, shared.lines]);
-  const { snapshot, credits, state, fetchPrices, fetchedBy } = useBasketPrices(userId, items, afterFetch, sharedPrices);
-  // Read only later, from the extension's callback.
-  useEffect(() => { refetch.current = fetchPrices; }, [fetchPrices]);
+  const { snapshot, credits, state, fetchPrices, fetchedBy } = useBasketPrices(userId, items, sharedPrices);
   const [panel, setPanel] = useState<BasketPanel | null>(null);
   const [defaultStores, setDefaultStores] = useState(readBasketDefaultStores);
   const [defaultStoreError, setDefaultStoreError] = useState(false);
@@ -232,9 +231,9 @@ export default function V2BasketPage({ user, onLogout, sharedMode = false, listM
           action={<V2BasketFetch signedIn={!!user} credits={credits} cost={fetchCost} hasPrices={!!snapshot} fetching={fetching} onFetch={() => void fetchPrices()} />} />
         <div className="v2-basket-status">
           {fetching && <p role="status">Récupération des prix…</p>}
-          {extension.state.phase === "reading" && <p role="status" className="v2-basket-extension">Extension : lecture des prix {extension.state.store}… {extension.state.done}/{extension.state.total}
-            {extension.state.needsHuman && " — Carrefour demande une vérification : terminez-la dans l’onglet carrefour.fr qui vient de passer au premier plan, la lecture reprendra seule."}</p>}
-          {(extension.state.phase === "done" || extension.state.phase === "stopped") && <p role={extension.state.phase === "stopped" ? "alert" : "status"}>{extension.state.message}</p>}
+          {user && !(siteSelection ?? filters).storeIds.length && priceItems.some(item => !("kind" in item)) &&
+            <p><Link to="/v2/parametres/compte">Choisir mes magasins</Link> pour les relevés automatiques par extension.</p>}
+          {extension.status && <p role="status" className="v2-basket-extension">{extension.status}</p>}
           {state.phase === "done" && <p role="status">{state.message}</p>}
           {state.phase === "error" && <p role="alert" className="v2-recipes-error">{state.message}{state.signedOut && <> <Link to="/v2/connexion?next=panier">Se connecter</Link></>}</p>}
           {state.phase !== "error" && noCredit && credits && fetchCost > 0 && <p role="status">{shortText(credits, fetchCost)}</p>}

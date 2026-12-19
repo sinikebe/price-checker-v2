@@ -32,7 +32,7 @@ const { default: V2ProductWorkspace } = await loadModule("V2ProductWorkspace.tsx
   "./V2OffLookup": component, "./V2PriceHistory": component,
   "./V2OffPanel": { default: nothing, OffDetails: nothing },
   "./useOffProduct": { useOffProduct: code => code ? offRead : { phase: "idle" } },
-  "./V2ExtensionPriceButton": component, "./V2PriceDraftInbox": component, "./V2ReportControl": component,
+  "./V2PriceDraftInbox": component, "./V2ReportControl": component,
   "./V2ModerationPanel": component, "./V2RecipeReviewPanel": component, "./V2BasketAddButtons": component,
   "./V2ShoppingPrice": component, "./V2ShareButton": component,
   "./useAppMode": { useAppMode: () => ({ mode: appMode }) },
