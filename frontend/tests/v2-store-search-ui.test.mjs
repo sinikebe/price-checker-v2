@@ -6,16 +6,17 @@ const source = { key: "shop", target: { label: "Magasin test" } };
 const item = { ean: "3560070937059", name: "Mayonnaise", brand: "Test", quantity: "470 g", available: true, price: 1.47, unit_price_label: "3.13 €/kg", url: "https://retail.example/p" };
 const result = { context: { name: "Session test", channel: "delivery", verified: false }, items: [item], partial: false, skipped: 0 };
 const button = name => [...document.querySelectorAll("button")].find(el => el.textContent === name);
-async function setup(search = async () => result, sources = [source]) {
-  startDom(); const calls = [], choices = [], selected = new Set(); let released = 0;
+async function setup(search = async () => result, sources = [source], resolve = async row => ({ ...row, ean: item.ean })) {
+  startDom(); const calls = [], choices = [], resolutions = [], selected = new Set(); let released = 0;
   const selection = { locked: false, selected: p => selected.has(p.ean), choose: (p, checked) => { choices.push(p); p.forEach(row => checked ? selected.add(row.ean) : selected.delete(row.ean)); }, beginCollection: () => () => released++ };
   const { default: Component } = await loadModule("V2StoreSearch.tsx", {
     "react-router-dom": { Link: ({ to, children }) => h("a", { href: to }, children) },
     "./v2-store-search": { discoverStoreSearch: async () => sources, storeCandidate: p => p,
-      searchProblem: e => e.message, searchStore: async (...args) => { calls.push(args); return search(...args); } }
+      searchProblem: e => e.message, searchStore: async (...args) => { calls.push(args); return search(...args); },
+      resolveStoreProduct: async (_source, row, signal) => { resolutions.push(row); return resolve(row, signal); } }
   });
   const view = await render(h(Component, { query: "mayonnaise", selection })); await settle();
-  return { Component, view, selection, calls, choices, released: () => released };
+  return { Component, view, selection, calls, choices, resolutions, released: () => released };
 }
 test("no automatic store request; empty detection gives a concrete update instruction", async () => {
   const s = await setup(undefined, []);
@@ -63,4 +64,46 @@ test("the UI distinguishes an identified drive from a delivery preparation label
   assert.match(document.body.textContent, /Préparateur B · Livraison/);
   assert.match(document.body.textContent, /sans fournir son identifiant unique/);
   assert.ok(!document.body.textContent.includes("Magasin identifié")); await s.view.unmount();
+});
+
+test('search does not load product sheets; choosing a card resolves its EAN before pinning', async () => {
+  const deferred = { ...item, ean: '', reference: 'C1' };
+  const s = await setup(async () => ({ ...result, items: [deferred] }));
+  await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+  assert.equal(s.resolutions.length, 0); assert.match(document.body.textContent, /EAN à vérifier/);
+  await fire(button('Épingler les 1 résultats affichés'), 'click'); await settle();
+  assert.equal(s.resolutions.length, 1); assert.equal(s.choices[0][0].ean, item.ean); assert.equal(s.released(), 2);
+  await s.view.unmount();
+});
+test('multiple EANs are offered individually and never all pinned by an ambiguous sheet', async () => {
+  const deferred = { ...item, ean: '', reference: 'C1' }, eans = ['3596710545766', '8715700421957'];
+  const s = await setup(async () => ({ ...result, items: [deferred] }), [source], async row => ({ ...row, ean_options: eans }));
+  await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+  await fire(button('Épingler les 1 résultats affichés'), 'click'); await settle();
+  assert.equal(s.choices.length, 0); assert.match(document.body.textContent, /Plusieurs EAN sur cette fiche/);
+  const checkbox = [...document.querySelectorAll('label')].find(el => el.textContent === `EAN ${eans[1]}`).querySelector('input');
+  checkbox.checked = true; await fire(checkbox, 'click'); await settle();
+  assert.equal(s.choices.length, 1); assert.equal(s.choices[0][0].ean, eans[1]);
+  await s.view.unmount();
+});
+test('changing the query during resolution prevents late additions to the pinned selection', async () => {
+  let finish;
+  const s = await setup(async () => ({ ...result, items: [{ ...item, ean: '', reference: 'C1' }] }), [source], () => new Promise(resolve => finish = resolve));
+  await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+  await fire(button('Épingler les 1 résultats affichés'), 'click');
+  await s.view.update(h(s.Component, { query: 'moutarde', selection: s.selection }));
+  await act(async () => finish(item)); await settle();
+  assert.equal(s.choices.length, 0); assert.equal(s.released(), 2); await s.view.unmount();
+});
+test('switching from drive to delivery hides old offers and shows a destination, not a physical store', async () => {
+  const deliverySource = { ...source, key: 'delivery', target: { label: 'Livraison Paris' } };
+  const s = await setup(async selected => selected.key === 'delivery'
+    ? { ...result, context: { name: 'Livraison Paris', channel: 'delivery', verified: false, identification: 'delivery_area' }, items: [{ ...item, price: 1.77, unit_price_label: '3.77 €/kg' }] }
+    : { ...result, context: { name: 'Drive Paris', channel: 'drive', verified: true } }, [source, deliverySource]);
+  await fire(button('Chercher dans ce magasin'), 'click'); await settle(); assert.match(document.body.textContent, /3.13 €/);
+  const select = document.querySelector('select'); select.querySelector('option[value="delivery"]').selected = true; await fire(select, 'change'); await settle();
+  assert.ok(!document.body.textContent.includes('3.13 €/')); assert.equal(s.calls.length, 1);
+  await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+  assert.match(document.body.textContent, /Destination de livraison/); assert.match(document.body.textContent, /3.77 €/);
+  assert.ok(!document.body.textContent.includes('Magasin identifié')); await s.view.unmount();
 });

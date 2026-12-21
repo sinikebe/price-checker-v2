@@ -9,7 +9,8 @@ const source = { connector, target, key: "demo-shop1" };
 const item = { ean: "3560070937059", name: "Mayonnaise", brand: "Test", quantity: "470 g", available: true, price: 1.47, unit_price_label: "3.13 €/kg", url: "https://retail.example/p/mayo" };
 const result = { context: { name: "Magasin test", channel: "drive", store_key: "shop1", verified: true }, items: [item], skipped: 0, partial: false };
 let connectors = [];
-const api = await loadModule("v2-store-search.ts", { "./v2-extension-bridge": { detectExtensions: async () => connectors } });
+const locator = await loadModule("v2-store-locator.ts");
+const api = await loadModule("v2-store-search.ts", { "./v2-extension-bridge": { detectExtensions: async () => connectors }, "./v2-store-locator": locator });
 const plain = value => JSON.parse(JSON.stringify(value));
 
 test("only supported bounded capabilities appear; no store implementation is bundled in the website", async () => {
@@ -35,6 +36,32 @@ test("session search keeps delivery separate and never pretends that the store i
   const read = api.readStoreResult({ ...result, context: { name: "Session du site", channel: "delivery", verified: false } }, { ...target, channel: "session" });
   assert.equal(read.context.channel, "delivery"); assert.equal(read.context.verified, false);
   assert.deepEqual(plain(api.storeCandidate(item)), { code: item.ean, name: item.name, brand: item.brand, quantity: item.quantity, image: null });
+});
+
+test('saved-store targets use only the correct account, retailer, identity and channel, without the home address', async () => {
+  const cap = { ...target, store_key: 'settings', selection: 'saved_store', resolve_products: true };
+  const selected = { target: { adapter: 'shop', label: 'Shop', channel: 'drive', site_origin: target.product_origin },
+    store: { key: 'uuid1', name: 'Point A', address: '78800 Houilles', distance_km: 1, services: ['Drive'], channel: 'drive', identification: 'store_id' },
+    source_url: target.product_origin + '/stores', originAddress: 'Private home address' };
+  const capabilities = [{ ...connector, search: { version: 1, targets: [cap] } }];
+  assert.equal(api.sourcesForStores(capabilities, []).length, 0);
+  const found = api.sourcesForStores(capabilities, [selected, { ...selected, target: { ...selected.target, channel: 'delivery' } }, { ...selected, store: { ...selected.store, identification: 'name_address' } }]);
+  assert.equal(found.length, 1); assert.equal(found[0].target.store_key, 'uuid1'); assert.equal(found[0].store.address, '78800 Houilles');
+  assert.ok(!JSON.stringify(found).includes('Private home'));
+  connectors = capabilities;
+  globalThis.localStorage = { getItem: key => key === locator.onlineStoresKey(7) ? JSON.stringify({ version: 1, query: '', selected: [selected], result: null }) : null };
+  assert.equal((await api.discoverStoreSearch(7)).length, 1); assert.equal((await api.discoverStoreSearch(8)).length, 0); assert.equal((await api.discoverStoreSearch()).length, 0);
+});
+test('a merchant reference may defer EAN resolution only for an explicitly capable source', () => {
+  const deferred = { ...item, ean: '', reference: 'C1' }, capable = { ...target, resolve_products: true };
+  assert.equal(api.readStoreResult({ ...result, items: [deferred] }, target).items.length, 0);
+  assert.equal(api.readStoreResult({ ...result, items: [deferred] }, capable).items[0].reference, 'C1');
+  assert.throws(() => api.storeCandidate(deferred), /missing_ean/);
+  for (const ean of [null, '123456789012345', 'invalid']) assert.equal(api.readStoreResult({ ...result, items: [{ ...deferred, ean }] }, capable).items.length, 0);
+  const variants = { ...deferred, ean_options: ['3596710545766', '8715700421957'] };
+  assert.equal(api.readStoreResult({ ...result, items: [variants] }, capable).items[0].ean_options.length, 2);
+  assert.equal(api.readStoreResult({ ...result, items: [{ ...variants, ean_options: ['464708', item.ean] }] }, capable).items.length, 0);
+  assert.equal(api.readStoreResult({ ...result, items: [{ ...variants, ean_options: [item.ean, '0' + item.ean] }] }, capable).items.length, 0);
 });
 
 test("session results preserve a verified store identity and reject unverifiable/foreign store links", () => {
@@ -84,4 +111,36 @@ test("refusals stop immediately and cancellation/timeout remove all listeners", 
   const aborted = new AbortController(); aborted.abort();
   b = browser(() => {}); await assert.rejects(api.searchStore(source, "mayo", aborted.signal), /cancelled/);
   assert.ok(!b.sent.some(m => m.type === "search"));
+});
+
+test('resolving a card verifies the same reference, URL, store and EAN before it can be selected', async () => {
+  const resolved = { ...item, reference: 'C1' }, selectedSource = { ...source, target: { ...target, resolve_products: true }, store: { name: 'Point A', address: '78800 Houilles' } };
+  const b = browser((request, reply) => reply({ type: 'search-results', ...result, items: [resolved] }));
+  assert.equal((await api.resolveStoreProduct(selectedSource, { ...resolved, ean: '' }, new AbortController().signal)).ean, item.ean);
+  assert.equal(b.sent[0].type, 'resolve-product'); assert.equal(b.sent[0].store.address, '78800 Houilles');
+  browser((request, reply) => reply({ type: 'search-results', ...result, items: [{ ...resolved, reference: 'other' }] }));
+  await assert.rejects(api.resolveStoreProduct(selectedSource, { ...resolved, ean: '' }, new AbortController().signal), /wrong_product/);
+});
+test('drive and delivery sources and results stay separate even for identical EANs', async () => {
+  const area = { city: 'Paris', postcode: '75001' };
+  const deliveryTarget = { ...target, selection: 'saved_store', channel: 'delivery', store_key: 'delivery-paris' };
+  const deliverySource = { ...source, target: deliveryTarget, store: { name: 'Livraison Paris', address: '75001 Paris', delivery_area: area } };
+  const deliveryContext = { name: 'Livraison Paris', channel: 'delivery', verified: false, channel_verified: true, store_key: deliveryTarget.store_key, identification: 'delivery_area', delivery_area: area };
+  const response = { ...result, context: deliveryContext, items: [{ ...item, price: 1.77 }] };
+  assert.equal(api.readStoreResult(response, deliveryTarget).items[0].price, 1.77);
+  assert.throws(() => api.readStoreResult(result, deliveryTarget), /wrong_store/);
+  assert.throws(() => api.readStoreResult(response, target), /wrong_store/);
+  for (const bad of [{ verified: true }, { channel_verified: false }, { delivery_area: undefined }, { store_url: target.product_origin + '/stores/a' }])
+    assert.throws(() => api.readStoreResult({ ...response, context: { ...deliveryContext, ...bad } }, deliveryTarget));
+  const caps = [{ ...connector, search: { version: 1, targets: [{ ...target, selection: 'saved_store' }, deliveryTarget] } }];
+  const saved = channel => ({ target: { adapter: 'shop', channel, site_origin: target.product_origin }, store: channel === 'drive'
+    ? { key: 'same', name: 'Drive Paris', address: 'Paris', identification: 'store_id' }
+    : { key: 'same', name: 'Livraison Paris', address: '75001 Paris', identification: 'delivery_area', delivery_area: area } });
+  const sources = api.sourcesForStores(caps, [saved('drive'), saved('delivery')]);
+  assert.equal(sources.length, 2); assert.notEqual(sources[0].key, sources[1].key);
+  assert.equal(sources[0].store.delivery_area, undefined); assert.deepEqual(sources[1].store.delivery_area, area);
+  browser((request, reply) => { if (request.type === 'search') { assert.equal(request.channel, 'delivery'); reply({ type: 'search-results', ...response }); } });
+  assert.equal((await api.searchStore(deliverySource, 'mayonnaise', new AbortController().signal)).items[0].price, 1.77);
+  browser((_, reply) => reply({ type: 'search-results', ...response, context: { ...deliveryContext, delivery_area: { city: 'Paris', postcode: '75002' } } }));
+  await assert.rejects(api.searchStore(deliverySource, 'mayonnaise', new AbortController().signal), /wrong_store/);
 });

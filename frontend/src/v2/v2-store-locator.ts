@@ -1,9 +1,10 @@
 import type { BrowserConnector } from "./v2-extension-bridge";
 
 /** Generic browser protocol. Retailer navigation and selectors stay in the private extension. */
-export type LocationTarget = { adapter: string; label: string; channel: "drive" | "delivery"; site_origin: string };
+export type LocationTarget = { adapter: string; label: string; channel: "drive" | "delivery"; site_origin: string; location_precision?: "city" };
 export type LocationSource = { connector: BrowserConnector; target: LocationTarget };
-export type LocatedStore = { key: string; name: string; address: string; distance_km: number; channel: "drive" | "delivery"; services: string[]; identification: "name_address" | "store_id" };
+export type DeliveryArea = { city: string; postcode: string };
+export type LocatedStore = { key: string; name: string; address: string; distance_km: number | null; channel: "drive" | "delivery"; services: string[]; identification: "name_address" | "store_id" | "delivery_area"; delivery_area?: DeliveryArea; distance_origin?: { label: string; precision: "city" } };
 export type StoreLocations = { kind: "stores"; address: string; stores: LocatedStore[]; source_url: string; partial: boolean; skipped: number };
 export type AddressLocations = { kind: "addresses"; addresses: string[]; source_url: string };
 export type LocationResult = StoreLocations | AddressLocations;
@@ -13,13 +14,18 @@ export const EMPTY_ONLINE_STORES: OnlineStorePreferences = { version: 1, query: 
 export const onlineStoresKey = (userId: number | null) => `v2:online-stores:${userId ?? "guest"}`;
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown, max: number) => typeof value === "string" && value.length <= max && [...value].every(char => char.charCodeAt(0) >= 32) ? value.trim() : "";
+export function readDeliveryArea(value: unknown): DeliveryArea | null {
+  const row = record(value), city = text(row.city, 100), postcode = text(row.postcode, 5);
+  return city && /^\d{5}$/.test(postcode) ? { city, postcode } : null;
+}
 function safeUrl(value: unknown, origin?: string) {
   try { const url = new URL(String(value)); return url.protocol === "https:" && !url.username && !url.password && url.href.length <= 1500 && (!origin || url.origin === origin) ? url.href : ""; } catch { return ""; }
 }
 function readTarget(value: unknown): LocationTarget | null {
   const raw = record(value), adapter = text(raw.adapter, 64), label = text(raw.label, 80), url = safeUrl(raw.site_origin);
   if (!/^[a-z][a-z0-9_-]+$/.test(adapter) || !label || !url || new URL(url).origin !== raw.site_origin || !["drive", "delivery"].includes(String(raw.channel))) return null;
-  return { adapter, label, site_origin: String(raw.site_origin), channel: raw.channel as LocationTarget["channel"] };
+  if (raw.location_precision !== undefined && raw.location_precision !== "city") return null;
+  return { adapter, label, site_origin: String(raw.site_origin), channel: raw.channel as LocationTarget["channel"], ...(raw.location_precision === "city" ? { location_precision: "city" as const } : {}) };
 }
 export function locationSources(connectors: BrowserConnector[]): LocationSource[] {
   return connectors.flatMap(connector => {
@@ -45,11 +51,20 @@ export function readLocationResult(value: unknown, target: LocationTarget): Loca
   const seen = new Set<string>();
   const stores = raw.stores.map(value => {
     const row = record(value), key = text(row.key, 1000), name = text(row.name, 250), address = text(row.address, 300);
-    if (!key || !name || !address || row.channel !== target.channel || typeof row.distance_km !== "number" || !Number.isFinite(row.distance_km) || row.distance_km < 0 || row.distance_km > 1000 ||
-      !["name_address", "store_id"].includes(String(row.identification)) || !Array.isArray(row.services) || row.services.length > 10 || row.services.some(value => !text(value, 100)) || seen.has(key)) return invalid();
+    const area = row.identification === "delivery_area", delivery_area = readDeliveryArea(row.delivery_area);
+    if (!key || !name || !address || row.channel !== target.channel ||
+      (area ? target.channel !== "delivery" || row.distance_km !== null || !delivery_area || row.distance_origin !== undefined :
+        row.delivery_area !== undefined || typeof row.distance_km !== "number" || !Number.isFinite(row.distance_km) || row.distance_km < 0 || row.distance_km > 1000) ||
+      !["name_address", "store_id", "delivery_area"].includes(String(row.identification)) || !Array.isArray(row.services) || row.services.length > 10 || row.services.some(value => !text(value, 100)) || seen.has(key)) return invalid();
     seen.add(key);
-    return { key, name, address, distance_km: row.distance_km, channel: target.channel,
-      services: row.services.map(value => text(value, 100)), identification: row.identification as LocatedStore["identification"] };
+    let distance_origin: LocatedStore["distance_origin"];
+    if (row.distance_origin !== undefined) {
+      const origin = record(row.distance_origin), label = text(origin.label, 250);
+      if (origin.precision !== "city" || label.length < 5) return invalid();
+      distance_origin = { label, precision: "city" };
+    }
+    return { key, name, address, distance_km: row.distance_km as number | null, channel: target.channel,
+      services: row.services.map(value => text(value, 100)), identification: row.identification as LocatedStore["identification"], ...(delivery_area ? { delivery_area } : {}), ...(distance_origin ? { distance_origin } : {}) };
   });
   return { kind: "stores", source_url, address: text(raw.address, 250), stores, partial: raw.partial,
     skipped: typeof raw.skipped === "number" && Number.isSafeInteger(raw.skipped) && raw.skipped >= 0 ? Math.min(raw.skipped, 10000) : 0 };
@@ -81,7 +96,10 @@ export function writeOnlineStores(storage: Pick<Storage, "setItem">, userId: num
   storage.setItem(onlineStoresKey(userId), JSON.stringify(clean)); return clean;
 }
 export const forgetOnlineAddress = (prefs: OnlineStorePreferences): OnlineStorePreferences => ({
-  ...prefs, query: "", result: null, selected: prefs.selected.map(row => ({ ...row, originAddress: "" })),
+  ...prefs, query: "", result: null, selected: prefs.selected.map(row => {
+    const store = { ...row.store }; delete store.distance_origin;
+    return { ...row, store, originAddress: "" };
+  }),
 });
 
 export function locateStores(source: LocationSource, address: string, selectedAddress: string | undefined, signal: AbortSignal, timeoutMs = 60000): Promise<LocationResult> {

@@ -1,19 +1,22 @@
 /** Generic read-only search protocol. Store URLs and extraction logic live in private extensions. */
 import { detectExtensions, type BrowserConnector } from "./v2-extension-bridge";
 import type { SearchCandidate } from "./v2-search-selection";
+import { readOnlineStores, readDeliveryArea, type DeliveryArea, type SavedStore } from "./v2-store-locator";
 
 export type SearchTarget = {
   adapter: string; store_key: string; label: string; product_origin: string;
   channel: "drive" | "delivery" | "in_store" | "session";
+  selection?: "saved_store"; resolve_products?: boolean;
 };
-export type StoreSource = { connector: BrowserConnector; target: SearchTarget; key: string };
+export type StoreSource = { connector: BrowserConnector; target: SearchTarget; key: string; store?: { name: string; address: string; delivery_area?: DeliveryArea } };
 export type StoreProduct = {
   ean: string; name: string; brand: string; quantity: string; url: string;
   price: number | null; unit_price_label: string; available: boolean;
+  reference?: string; ean_options?: string[];
 };
 export type StoreSearchResult = {
   context: { name: string; channel: string; verified: boolean; channel_verified?: boolean;
-    store_key?: string; store_url?: string; identification?: "store_url" | "preparation_label" };
+    store_key?: string; store_url?: string; identification?: "store_url" | "store_id" | "preparation_label" | "delivery_area"; delivery_area?: DeliveryArea };
   items: StoreProduct[]; partial: boolean; skipped: number;
 };
 const text = (value: unknown, max: number) => typeof value === "string" && value.length <= max ? value.trim() : "";
@@ -27,17 +30,32 @@ export function searchTargets(capability: unknown): SearchTarget[] {
   return data.targets.flatMap(raw => {
     const row = record(raw);
     if (!key(row.adapter) || !key(row.store_key) || !text(row.label, 150) || !channels.includes(String(row.channel))) return [];
+    if ((row.selection !== undefined && row.selection !== "saved_store") || (row.resolve_products !== undefined && typeof row.resolve_products !== "boolean")) return [];
     try {
       const url = new URL(String(row.product_origin));
       if (url.protocol !== "https:" || url.origin !== row.product_origin) return [];
     } catch { return []; }
     return [{ adapter: String(row.adapter), store_key: String(row.store_key), label: String(row.label),
-      product_origin: String(row.product_origin), channel: row.channel as SearchTarget["channel"] }];
+      product_origin: String(row.product_origin), channel: row.channel as SearchTarget["channel"],
+      ...(row.selection === "saved_store" ? { selection: "saved_store" as const } : {}), ...(row.resolve_products === true ? { resolve_products: true } : {}) }];
   });
 }
-export async function discoverStoreSearch(): Promise<StoreSource[]> {
-  return (await detectExtensions()).flatMap(connector => searchTargets(connector.search).map(target => ({ connector, target,
-    key: `${connector.connector_id}:${connector.revision}:${target.adapter}:${target.store_key}` })));
+export function sourcesForStores(connectors: BrowserConnector[], saved: SavedStore[]): StoreSource[] {
+  return connectors.flatMap(connector => searchTargets(connector.search).flatMap(target => {
+    const source = (resolved: SearchTarget, store?: StoreSource["store"]) => ({ connector, target: resolved,
+      key: `${connector.connector_id}:${connector.revision}:${resolved.adapter}:${resolved.channel}:${resolved.store_key}`, ...(store ? { store } : {}) });
+    if (target.selection !== "saved_store") return [source(target)];
+    return saved.filter(row => row.target.adapter === target.adapter && row.target.channel === target.channel &&
+      row.target.site_origin === target.product_origin && (row.store.identification === "store_id" ||
+        (row.store.identification === "delivery_area" && target.channel === "delivery" && !!readDeliveryArea(row.store.delivery_area))) && key(row.store.key) && row.store.name.length <= 130)
+      .map(row => source({ ...target, store_key: row.store.key, label: `${row.store.name} · ${target.channel === "drive" ? "Drive" : "Livraison"}` },
+        { name: row.store.name, address: row.store.address, ...(row.store.delivery_area ? { delivery_area: row.store.delivery_area } : {}) }));
+  }));
+}
+export async function discoverStoreSearch(userId: number | null = null): Promise<StoreSource[]> {
+  const connectors = await detectExtensions();
+  const needsSettings = connectors.some(connector => searchTargets(connector.search).some(target => target.selection === "saved_store"));
+  return sourcesForStores(connectors, needsSettings ? readOnlineStores(localStorage, userId).selected : []);
 }
 function validEan(ean: string): boolean {
   if (!/^(?:\d{8}|\d{12,14})$/.test(ean) || /^0+$/.test(ean)) return false;
@@ -46,16 +64,21 @@ function validEan(ean: string): boolean {
 }
 export function readStoreResult(value: unknown, target: SearchTarget): StoreSearchResult {
   const data = record(value), context = record(data.context);
+  const deliveryArea = readDeliveryArea(context.delivery_area);
+  const areaContext = context.identification === "delivery_area" && context.channel === "delivery" &&
+    context.verified === false && context.channel_verified === true && target.selection === "saved_store" && target.channel === "delivery" && !!deliveryArea;
   if (!Array.isArray(data.items) || data.items.length > 100 || typeof data.partial !== "boolean" ||
       !text(context.name, 150) || !channels.includes(String(context.channel)) || typeof context.verified !== "boolean")
     throw new Error("invalid_result");
-  if (target.channel !== "session" && (context.store_key !== target.store_key || context.channel !== target.channel || !context.verified))
+  if (target.channel !== "session" && (context.store_key !== target.store_key || context.channel !== target.channel || (!context.verified && !areaContext)))
     throw new Error("wrong_store");
   if ((context.verified && (!key(context.store_key) || context.channel === "session")) ||
       (context.store_key !== undefined && !key(context.store_key)) ||
       (context.channel_verified !== undefined && typeof context.channel_verified !== "boolean") ||
       (context.verified && context.channel_verified === false) ||
-      (context.identification !== undefined && !["store_url", "preparation_label"].includes(String(context.identification))))
+      (context.identification !== undefined && !["store_url", "store_id", "preparation_label", "delivery_area"].includes(String(context.identification))) ||
+      (context.identification === "delivery_area" && !areaContext) || (context.delivery_area !== undefined && !areaContext) ||
+      (areaContext && context.store_url !== undefined))
     throw new Error("invalid_result");
   let storeUrl: string | undefined;
   if (context.store_url !== undefined) {
@@ -66,14 +89,23 @@ export function readStoreResult(value: unknown, target: SearchTarget): StoreSear
     } catch { throw new Error("invalid_result"); }
   }
   if ((context.identification === "store_url" && (!storeUrl || !context.verified)) ||
+      (context.identification === "store_id" && !context.verified) ||
       (context.identification === "preparation_label" && (context.verified || context.store_key !== undefined)))
     throw new Error("invalid_result");
   const seen = new Set<string>();
   let skipped = Number.isSafeInteger(data.skipped) && Number(data.skipped) >= 0 ? Math.min(Number(data.skipped), 10000) : 0;
   const items = data.items.flatMap(raw => {
     const row = record(raw), ean = text(row.ean, 14), name = text(row.name, 250);
-    if (!validEan(ean) || !name || typeof row.available !== "boolean") { skipped++; return []; }
-    const canonical = ean.padStart(14, "0");
+    const reference = key(row.reference) ? String(row.reference) : "";
+    const deferred = row.ean === "" && target.resolve_products === true && !!reference;
+    if ((!validEan(ean) && !deferred) || !name || typeof row.available !== "boolean") { skipped++; return []; }
+    let ean_options: string[] | undefined;
+    if (row.ean_options !== undefined) {
+      if (!deferred || !Array.isArray(row.ean_options) || row.ean_options.length < 2 || row.ean_options.length > 20 || row.ean_options.some(value => typeof value !== "string" || !validEan(value))) { skipped++; return []; }
+      ean_options = [...new Map((row.ean_options as string[]).map(code => [code.padStart(14, "0"), code])).values()];
+      if (ean_options.length < 2) { skipped++; return []; }
+    }
+    const canonical = ean ? ean.padStart(14, "0") : `reference:${reference}`;
     if (seen.has(canonical)) return [];
     let url: URL;
     try {
@@ -83,23 +115,36 @@ export function readStoreResult(value: unknown, target: SearchTarget): StoreSear
     const price = typeof row.price === "number" && Number.isFinite(row.price) && row.price > 0 && row.price < 10000
       && Math.abs(row.price * 100 - Math.round(row.price * 100)) < 0.00001 ? row.price : null;
     seen.add(canonical);
-    return [{ ean, name, url: url.href, price, available: row.available,
+    return [{ ean, name, url: url.href, price, available: row.available, ...(reference ? { reference } : {}), ...(ean_options ? { ean_options } : {}),
       brand: text(row.brand, 150), quantity: text(row.quantity, 100), unit_price_label: price ? text(row.unit_price_label, 80) : "" }];
   });
   return { context: { name: String(context.name), channel: String(context.channel), verified: context.verified,
       ...(typeof context.channel_verified === "boolean" ? { channel_verified: context.channel_verified } : {}),
       ...(context.store_key !== undefined ? { store_key: String(context.store_key) } : {}),
       ...(storeUrl ? { store_url: storeUrl } : {}),
-      ...(context.identification ? { identification: context.identification as "store_url" | "preparation_label" } : {}) },
+      ...(context.identification ? { identification: context.identification as StoreSearchResult["context"]["identification"] } : {}),
+      ...(deliveryArea ? { delivery_area: deliveryArea } : {}) },
     items, skipped, partial: data.partial };
 }
-export const storeCandidate = (item: StoreProduct): SearchCandidate => ({
-  code: item.ean, name: item.name, brand: item.brand, quantity: item.quantity, image: null,
-});
+export const storeCandidate = (item: StoreProduct): SearchCandidate => {
+  if (!validEan(item.ean)) throw new Error("missing_ean");
+  return { code: item.ean, name: item.name, brand: item.brand, quantity: item.quantity, image: null };
+};
 
 export function searchStore(source: StoreSource, query: string, signal: AbortSignal, timeoutMs = 60000): Promise<StoreSearchResult> {
   const term = query.trim().replace(/\s+/g, " ");
   if (term.length < 2 || term.length > 100) return Promise.reject(new Error("invalid_query"));
+  return requestStore(source, { type: "search", query: term }, signal, timeoutMs);
+}
+export async function resolveStoreProduct(source: StoreSource, item: StoreProduct, signal: AbortSignal): Promise<StoreProduct> {
+  if (!source.target.resolve_products || !item.reference) throw new Error("missing_ean");
+  const result = await requestStore(source, { type: "resolve-product", reference: item.reference, product_url: item.url }, signal, 90000);
+  if (result.items.length !== 1 || result.items[0].reference !== item.reference || result.items[0].url !== item.url ||
+      (!result.items[0].ean && !result.items[0].ean_options)) throw new Error("wrong_product");
+  if (!result.items[0].available) throw new Error("product_unavailable");
+  return result.items[0];
+}
+function requestStore(source: StoreSource, payload: Record<string, string>, signal: AbortSignal, timeoutMs: number): Promise<StoreSearchResult> {
   const { connector_id, version, revision } = source.connector;
   const identity = { connector_id, version, revision };
   const id = "search-" + crypto.randomUUID();
@@ -118,7 +163,11 @@ export function searchStore(source: StoreSource, query: string, signal: AbortSig
           data.id !== id || data.connector_id !== connector_id || data.revision !== revision) return;
       if (data.type === "aborted") { cleanup(); reject(new Error(text(data.reason, 100) || "failed")); }
       if (data.type === "search-results") {
-        try { const result = readStoreResult(data, source.target); cleanup(); resolve(result); }
+        try {
+          const result = readStoreResult(data, source.target), expectedArea = source.store?.delivery_area;
+          if (expectedArea && (result.context.delivery_area?.city !== expectedArea.city || result.context.delivery_area?.postcode !== expectedArea.postcode)) throw new Error("wrong_store");
+          cleanup(); resolve(result);
+        }
         catch (error) { cleanup(); reject(error); }
       }
     };
@@ -126,8 +175,9 @@ export function searchStore(source: StoreSource, query: string, signal: AbortSig
     if (signal.aborted) { cancel(); return; }
     signal.addEventListener("abort", cancel, { once: true });
     window.addEventListener("message", listen);
-    window.postMessage({ source: "pc-app", type: "search", id, ...identity,
-      adapter: source.target.adapter, storeHint: source.target.store_key, query: term }, window.location.origin);
+    window.postMessage({ source: "pc-app", ...payload, id, ...identity,
+      adapter: source.target.adapter, storeHint: source.target.store_key,
+      ...(source.store ? { channel: source.target.channel, store: source.store } : {}) }, window.location.origin);
   });
 }
 export function searchProblem(error: unknown): string {
@@ -141,6 +191,14 @@ export function searchProblem(error: unknown): string {
     cancelled: "Recherche annulée.", busy: "L’extension effectue déjà une lecture. Réessayez une fois celle-ci terminée.",
     timeout: "Le magasin n’a pas répondu à temps. La recherche a été arrêtée.",
     not_ready: "La page du magasin n’est pas prête. Vérifiez le magasin et les éventuelles demandes du site.",
+    invalid_address: "Indiquez une adresse avec un seul code postal, ou une commune et son code postal.",
+    no_location: "Aucune commune trouvée sur le site. Vérifiez la commune ou le code postal indiqué.",
+    address_changed: "La localisation a changé pendant la recherche. Confirmez à nouveau la commune ou l’adresse.",
+    site_error: "Le site de l’enseigne signale une erreur. La recherche a été arrêtée.",
+    store_unavailable: "Le magasin choisi n’est plus proposé pour ce retrait. Actualisez vos magasins dans les paramètres.",
+    missing_ean: "La fiche ne donne pas de code-barres exploitable. Cette référence n’a pas été épinglée.",
+    wrong_product: "La fiche ouverte ne correspond pas à la référence demandée. Elle n’a pas été épinglée.",
+    product_unavailable: "Cette référence n’est plus disponible dans le magasin choisi.",
     invalid_result: "Les résultats du magasin ne sont pas exploitables avec cette version de l’extension." } as Record<string, string>)[reason]
     || "L’extension n’a pas pu lire cette recherche. Ouvrez le site du magasin pour vérifier son accès.";
 }

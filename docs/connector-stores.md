@@ -67,4 +67,11 @@ The installation is pinned separately from the fetched catalogue. The optional `
 
 Each adapter binds the retailer or its group to a channel and host. Without an explicit outlet list, only a store with an external ID can be used. With a list, a matching external ID or an exact name, town and postcode in the absence of that ID is required. An optional `bookmarklet: true` exposes the files `bookmarklet-capture.js` and `capture-retailers.json` separately to the manual capture installer. Keep them out of the automatic extension's file list.
 
+An extension may declare `locator_hosts`, a bounded list of exact HTTPS host names
+used only to locate stores in the user's settings. Its manifest permissions must
+match the union of adapter hosts and locator hosts; content scripts may only use
+these origins. A locator host does not advertise an adapter or make any store
+eligible for price collection. Deploy a core supporting this metadata before
+publishing such a package: earlier strict catalogue validators reject the new field.
+
 See [the browser protocol and limits](browser-extension.md) for reservation and cache behaviour.

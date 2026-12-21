@@ -1,60 +1,89 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { SearchSelectionControls } from "./V2SearchSelectionContext";
-import { discoverStoreSearch, searchStore, searchProblem, storeCandidate, type StoreSource, type StoreSearchResult } from "./v2-store-search";
+import { discoverStoreSearch, searchStore, resolveStoreProduct, searchProblem, storeCandidate, type StoreProduct, type StoreSource, type StoreSearchResult } from "./v2-store-search";
 import "./v2-store-search.css";
 
-export default function V2StoreSearch({ query, selection }: { query: string; selection: SearchSelectionControls }) {
+export default function V2StoreSearch({ query, selection, userId = null }: { query: string; selection: SearchSelectionControls; userId?: number | null }) {
   const [sources, setSources] = useState<StoreSource[]>([]);
   const [sourceKey, setSourceKey] = useState("");
   const [detecting, setDetecting] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [result, setResult] = useState<{ value: StoreSearchResult; term: string; key: string } | null>(null);
   const [excludedBrands, setExcludedBrands] = useState<string[]>([]);
   const active = useRef<AbortController | null>(null);
   const detection = useRef(0);
   const source = sources.find(item => item.key === sourceKey) ?? sources[0];
-  async function detect() {
+  const detect = useCallback(async () => {
     const generation = ++detection.current;
     setDetecting(true);
-    try { const found = await discoverStoreSearch(); if (generation === detection.current) setSources(found); }
+    try { const found = await discoverStoreSearch(userId); if (generation === detection.current) setSources(found); }
     catch { if (generation === detection.current) setError("La détection de l’extension a échoué. Réessayez."); }
     finally { if (generation === detection.current) setDetecting(false); }
-  }
+  }, [userId]);
   useEffect(() => {
     const lifetime = detection;
     void detect();
-    return () => { ++lifetime.current; active.current?.abort(); };
-  }, []);
+    const changed = (event: StorageEvent) => { if (event.key === null || event.key === `v2:online-stores:${userId ?? "guest"}`) { active.current?.abort(); void detect(); } };
+    window.addEventListener("storage", changed);
+    return () => { ++lifetime.current; active.current?.abort(); window.removeEventListener("storage", changed); };
+  }, [detect, userId]);
   useEffect(() => { active.current?.abort(); }, [query, sourceKey]);
   async function search() {
     if (!source || active.current) return;
     const controller = new AbortController(); active.current = controller;
     const release = selection.beginCollection();
-    setBusy(true); setError(""); setResult(null); setExcludedBrands([]);
+    setBusy(true); setError(""); setNotice(""); setResult(null); setExcludedBrands([]);
     try {
       const value = await searchStore(source, query, controller.signal);
       if (!controller.signal.aborted) setResult({ value, term: query.trim(), key: source.key });
     } catch (reason) { if (active.current === controller) setError(searchProblem(reason)); }
     finally { if (active.current === controller) { active.current = null; setBusy(false); } release(); }
   }
+  async function choose(items: StoreProduct[], checked: boolean) {
+    if (!source || active.current) return;
+    const immediate = items.filter(item => item.ean);
+    if (immediate.length) selection.choose(immediate.map(storeCandidate), checked, query);
+    const pending = checked ? items.filter(item => !item.ean && !item.ean_options) : [];
+    if (!pending.length) return;
+    const controller = new AbortController(); active.current = controller;
+    const release = selection.beginCollection(); setBusy(true); setError("");
+    try {
+      for (const item of pending) {
+        setNotice(`Vérification de ${item.name}…`);
+        const resolved = await resolveStoreProduct(source, item, controller.signal);
+        if (controller.signal.aborted) return;
+        setResult(previous => previous?.key === source.key ? { ...previous, value: { ...previous.value,
+          items: previous.value.items.map(row => row.reference === item.reference ? resolved : row) } } : previous);
+        if (resolved.ean) selection.choose([storeCandidate(resolved)], true, query);
+      }
+      setNotice("Références vérifiées. Si une fiche présente plusieurs EAN, choisissez ci-dessous les codes à épingler.");
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(searchProblem(reason));
+      setNotice("Vérification interrompue. Les références déjà épinglées sont conservées.");
+    }
+    finally { if (active.current === controller) { active.current = null; setBusy(false); } release(); }
+  }
   const current = result?.term === query.trim() && result?.key === source?.key ? result.value : null;
   const available = current?.items.filter(item => item.available) ?? [];
   const brands = [...new Set(available.map(item => item.brand || "Marque non renseignée"))].sort((a, b) => a.localeCompare(b, "fr"));
   const filtered = available.filter(item => !excludedBrands.includes(item.brand || "Marque non renseignée"));
-  const allSelected = filtered.length > 0 && filtered.every(item => selection.selected(storeCandidate(item)));
+  const allSelected = filtered.length > 0 && filtered.every(item => item.ean ? selection.selected(storeCandidate(item)) :
+    !!item.ean_options?.length && item.ean_options.every(ean => selection.selected(storeCandidate({ ...item, ean }))));
   const modes: Record<string, string> = { drive: "Drive", delivery: "Livraison", in_store: "En magasin", session: "Mode du site" };
   return <section className="v2-store-search" aria-labelledby="v2-store-search-title">
     <h2 id="v2-store-search-title">Chercher dans les magasins</h2>
     <p>L’extension recherche le texte sur le site choisi. Cochez les références proposées pour composer votre groupe.</p>
     <p><Link to="/v2/parametres/magasins">Choisir mes magasins à proximité →</Link></p>
+    <p className="v2-store-help">Les magasins cochés compatibles apparaissent dans la liste. Une recherche peut activer ce magasin sur le site de l’enseigne.</p>
     {detecting ? <p role="status">Détection de l’extension…</p> : !sources.length ? <div className="v2-store-search-empty" role="status">
       <strong>Aucune extension compatible avec la recherche de produits n’est détectée dans cet onglet.</strong>
       <p>Ouvrez cette instance dans le navigateur où l’extension est installée et rechargez sa version prenant en charge la recherche par nom.</p>
       <Link to="/v2/parametres">Gérer les extensions →</Link>
     </div> : <div className="v2-store-search-actions">
-      <label>Magasin / contexte de recherche<select value={source?.key ?? ""} disabled={busy} onChange={event => { setSourceKey(event.target.value); setError(""); }}>
+      <label>Magasin / contexte de recherche<select value={source?.key ?? ""} disabled={busy} onChange={event => { setSourceKey(event.target.value); setError(""); setNotice(""); }}>
         {sources.map(item => <option key={item.key} value={item.key}>{item.target.label}</option>)}
       </select></label>
       <button type="button" className="v2-button v2-button-primary" disabled={busy || selection.locked || query.trim().length < 2 || query.trim().length > 100}
@@ -63,11 +92,14 @@ export default function V2StoreSearch({ query, selection }: { query: string; sel
     </div>}
     <button type="button" className="v2-store-detect" disabled={busy || detecting} onClick={() => void detect()}>Détecter à nouveau l’extension</button>
     {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
     {current && <>
       <p className="v2-store-context"><strong>{current.context.name}</strong> · {modes[current.context.channel]}
-        {current.context.verified && <span> · Magasin identifié</span>}</p>
+        {current.context.identification === "delivery_area" ? <span> · Destination de livraison</span> : current.context.verified && <span> · Magasin identifié</span>}</p>
       {current.context.store_url && <a href={current.context.store_url} target="_blank" rel="noopener noreferrer">Voir le magasin sur le site ↗</a>}
-      {!current.context.verified && <p role="note">{current.context.identification === "preparation_label"
+      {!current.context.verified && <p role="note">{current.context.identification === "delivery_area"
+        ? "Offres de livraison pour cette commune. Elles sont distinctes des offres Drive et ne sont attribuées à aucun magasin de retrait."
+        : current.context.identification === "preparation_label"
         ? "Le site indique ce magasin préparateur, sans fournir son identifiant unique. Ces prix restent associés à ce contexte de livraison."
         : "Contexte de la session du site : le magasin précis n’a pas été confirmé. Ces prix ne sont attribués à aucun magasin dans Price Checker."}</p>}
       <p role="status">{available.length} référence{available.length > 1 ? "s" : ""} disponible{available.length > 1 ? "s" : ""} lue{available.length > 1 ? "s" : ""} pour « {result!.term} ».</p>
@@ -76,12 +108,16 @@ export default function V2StoreSearch({ query, selection }: { query: string; sel
       {brands.length > 1 && <fieldset className="v2-store-brands"><legend>Marques</legend>{brands.map(brand => <label key={brand}>
         <input type="checkbox" checked={!excludedBrands.includes(brand)} onChange={event => setExcludedBrands(previous => event.target.checked ? previous.filter(value => value !== brand) : [...previous, brand])} />{brand}
       </label>)}</fieldset>}
-      {filtered.length > 0 && <button type="button" className="v2-button v2-button-secondary" disabled={selection.locked || allSelected}
-        onClick={() => selection.choose(filtered.map(storeCandidate), true, query)}>{allSelected ? "Ces références sont épinglées" : `Épingler les ${filtered.length} résultats affichés`}</button>}
-      <ul className="v2-store-results">{filtered.map(item => <li key={item.ean}>
-        <label><input type="checkbox" checked={selection.selected(storeCandidate(item))} disabled={selection.locked}
-          onChange={event => selection.choose([storeCandidate(item)], event.target.checked, query)} />
-          <span><strong>{item.name}</strong><small>{[item.brand, item.quantity || "Format non renseigné", `EAN ${item.ean}`].filter(Boolean).join(" · ")}</small></span></label>
+      {filtered.length > 0 && <button type="button" className="v2-button v2-button-secondary" disabled={selection.locked || busy || allSelected}
+        onClick={() => void choose(filtered, true)}>{allSelected ? "Ces références sont épinglées" : `Épingler les ${filtered.length} résultats affichés`}</button>}
+      <ul className="v2-store-results">{filtered.map(item => <li key={item.reference || item.ean}>
+        <div><label>{!item.ean_options && <input type="checkbox" checked={!!item.ean && selection.selected(storeCandidate(item))} disabled={selection.locked || busy}
+          onChange={event => void choose([item], event.target.checked)} />}
+          <span><strong>{item.name}</strong><small>{[item.brand, item.quantity || "Format non renseigné", item.ean ? `EAN ${item.ean}` : `Référence ${item.reference} · ${item.ean_options ? "Plusieurs EAN" : "EAN à vérifier"}`].filter(Boolean).join(" · ")}</small></span></label>
+          {item.ean_options && <fieldset><legend>Plusieurs EAN sur cette fiche : choisissez les références à épingler</legend>
+            {item.ean_options.map(ean => <label key={ean}><input type="checkbox" checked={selection.selected(storeCandidate({ ...item, ean }))} disabled={selection.locked || busy}
+              onChange={event => selection.choose([storeCandidate({ ...item, ean })], event.target.checked, query)} />EAN {ean}</label>)}</fieldset>}
+        </div>
         <div className="v2-store-price"><strong>{item.price === null ? "Prix non confirmé" : item.price.toLocaleString("fr-FR", { style: "currency", currency: "EUR" })}</strong>
           {item.unit_price_label && <small>{item.unit_price_label}</small>}
           <a href={item.url} target="_blank" rel="noopener noreferrer">Voir sur le site ↗</a></div>

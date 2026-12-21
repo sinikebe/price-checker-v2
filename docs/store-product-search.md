@@ -13,18 +13,43 @@ un même EAN/GTIN n'entre qu'une fois dans le groupe temporaire du panier.
 ## Protocole de lecture
 
 - `pong.search = {version: 1, targets: [{adapter, store_key, label, product_origin, channel}]}`.
+  Capacités facultatives : `selection: "saved_store"` et `resolve_products: true`.
+  La première décline la cible pour les magasins cochés dans les paramètres locaux
+  du compte courant, avec même adaptateur, origine et canal. Identités acceptées :
+  `store_id`, ou `delivery_area` pour une destination de livraison.
+  La requête transmet leur clé et leur adresse publique, jamais l'adresse personnelle
+  utilisée pour les chercher. Une modification des paramètres dans un autre onglet
+  annule la lecture en cours et renouvelle les choix.
 - Canaux : `drive`, `delivery`, `in_store`, ou `session` pour le contexte courant du site.
 - Requête `search` : identité du connecteur et de la révision, identifiant de tâche,
-  `adapter`, `storeHint`, `query` (2 à 100 caractères). Aucune URL donnée par la page.
+  `adapter`, `storeHint`, `query` (2 à 100 caractères). Une cible de paramètres reçoit
+  aussi `channel` et `store: {name, address, delivery_area?}`. Pour une livraison,
+  `delivery_area` contient seulement `city` et `postcode`, jamais une adresse personnelle.
+  Aucune URL de recherche donnée par la page.
 - Réponse terminale `search-results` : `context` (`name`, `channel`, `verified`,
   `store_key` lorsque confirmé), `items`, `partial`, `skipped`.
   Métadonnées facultatives de contexte : `channel_verified`, `store_url` (même
-  origine que celle des produits), `identification` (`store_url` ou `preparation_label`).
+  origine que celle des produits), `identification` (`store_url`, `store_id`, `preparation_label` ou `delivery_area`).
   Une identité vérifiée exige une clé magasin et un canal précis. Un simple nom
   de préparateur reste non vérifié, sans clé magasin inventée ; l'interface le
   distingue explicitement d'un magasin identifié par son lien officiel.
+- Une destination `delivery_area` conserve `verified: false` (aucun magasin physique
+  identifié), exige `channel: "delivery"` et `channel_verified: true`, la clé de
+  destination attendue et les mêmes ville/code postal que dans les paramètres.
+  Aucun lien de magasin n'est accepté. L'affichage indique « Destination de livraison ».
+  Les sources et résultats sont séparés par enseigne, canal et clé ; changer de
+  source masque immédiatement les offres précédentes. Aucun prix Drive ne sert de repli.
 - Chaque item contient `ean`, `name`, `brand`, `quantity`, `url`, `available`,
   `price` (EUR ou null), `unit_price_label` (texte du site ou vide).
+- Si `resolve_products` est annoncé, un item peut avoir un `ean` vide et une
+  `reference` marchande. Le cocher déclenche `resolve-product` avec cette référence
+  et son `product_url`, issu du résultat précédent. La réponse doit confirmer le
+  même produit, le même lien, le même magasin et un EAN valide avant l'épinglage.
+  La recherche initiale ne charge pas toutes les fiches produit. Une sélection
+  groupée les lit séquentiellement, avec annulation possible.
+- Une fiche ambiguë peut renvoyer `ean_options` (2 à 20 GTIN valides et distincts)
+  avec un `ean` vide. L'interface propose une case par EAN ; elle n'en choisit aucun
+  automatiquement. Une référence interne ne peut pas devenir un code-barres.
 - Au plus 100 résultats par réponse. L'origine, l'identité, la révision et la tâche
   doivent correspondre. Les liens restent sur l'origine de produits annoncée.
 - Un contexte fixe exige le même magasin et le même canal. Un contexte de session

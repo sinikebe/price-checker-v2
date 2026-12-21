@@ -10,16 +10,16 @@ const store = { key: 'alpha', name: 'Magasin Alpha', address: '12 rue Publique',
 const result = { kind: 'stores', address, stores: [store, { ...store, key: 'beta', name: 'Magasin Beta', distance_km: 8 }], source_url: 'https://retail.example/courses', partial: false, skipped: 0 };
 const button = name => [...document.querySelectorAll('button')].find(el => el.textContent === name);
 const searchButton = () => button('Rechercher sur Enseigne test · Drive');
-async function setup({ lookup = async () => result, initial, failSave = false } = {}) {
+async function setup({ lookup = async () => result, initial, failSave = false, sources = [connector], onAddress = () => {} } = {}) {
   startDom(); const calls = [], writes = [], values = new Map(initial ? [[api.onlineStoresKey(7), JSON.stringify(initial)]] : []);
   globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem(key, value) { if (failSave) throw new Error('quota'); values.set(key, value); writes.push(key); } };
   const { default: Component } = await loadModule('V2OnlineStoresSettings.tsx', {
-    './v2-extension-bridge': { detectExtensions: async () => [connector] },
+    './v2-extension-bridge': { detectExtensions: async () => sources },
     './v2-nearby-stores': { distanceLabel: value => `${value} km` },
     './v2-store-search': { searchProblem: error => error.message },
     './v2-store-locator': { ...api, locateStores: (...args) => { calls.push(args); return lookup(...args); } }
   });
-  let props = { userId: 7, address, radius: 5, onAddress() {} };
+  let props = { userId: 7, address, radius: 5, onAddress };
   const view = await render(h(Component, props)); await settle();
   return { view, calls, writes, values, update: async changes => { props = { ...props, ...changes }; await view.update(h(Component, props)); await settle(); } };
 }
@@ -56,4 +56,31 @@ test('lookup or storage failures preserve previously saved choices', async () =>
   await fire(searchButton(), 'click'); await settle(); assert.match(document.body.textContent, /challenge/); assert.match(document.body.textContent, /Magasin Alpha/); assert.equal(s.writes.length, 0); await s.view.unmount();
   s = await setup({ initial, failSave: true }); await fire(searchButton(), 'click'); await settle();
   assert.match(document.body.textContent, /Enregistrement local impossible/); assert.equal(s.writes.length, 0); assert.equal(api.readOnlineStores(localStorage, 7).selected.length, 1); await s.view.unmount();
+});
+
+test('city-based searches explain approximate distances and keep the original street address', async () => {
+  const municipal = { ...target, location_precision: 'city' }, city = 'Paris 75001', addresses = [];
+  const data = { ...result, stores: [{ ...store, distance_origin: { label: city, precision: 'city' } }] };
+  const s = await setup({ sources: [{ ...connector, store_locator: { version: 1, targets: [municipal] } }], onAddress: value => addresses.push(value),
+    lookup: async (_source, query, selected) => { assert.equal(query, address); return selected ? data : { kind: 'addresses', addresses: [city], source_url: result.source_url }; } });
+  assert.match(document.body.textContent, /distances sont approximatives/);
+  await fire(searchButton(), 'click'); await settle(); assert.match(document.body.textContent, /Choisissez la commune/);
+  await fire(button(city), 'click'); await settle();
+  assert.match(document.body.textContent, /Depuis Paris 75001 \(commune\)/);
+  assert.deepEqual(addresses, [address]);
+  const checkbox = document.querySelector('input[type="checkbox"]'); checkbox.checked = true; await fire(checkbox, 'click'); await settle();
+  assert.equal(api.readOnlineStores(localStorage, 7).selected[0].store.distance_origin.label, city);
+  await s.view.unmount();
+});
+test('delivery destinations ignore the pickup radius and never display a fictitious kilometre distance', async () => {
+  const deliveryTarget = { ...target, channel: 'delivery' };
+  const destination = { ...store, name: 'Livraison Paris', channel: 'delivery', identification: 'delivery_area', delivery_area: { city: 'Paris', postcode: '75001' }, distance_km: null };
+  const s = await setup({ sources: [{ ...connector, store_locator: { version: 1, targets: [target, deliveryTarget] } }],
+    lookup: async () => ({ ...result, stores: [destination] }) });
+  await fire(button('Rechercher sur Enseigne test · Livraison'), 'click'); await settle();
+  assert.match(document.body.textContent, /Zone de livraison/); assert.ok(!document.body.textContent.includes('null km'));
+  const check = document.querySelector('input[type="checkbox"]'); check.checked = true; await fire(check, 'click'); await settle();
+  await s.update({ radius: 0 }); assert.match(document.body.textContent, /Livraison Paris/);
+  assert.equal(api.readOnlineStores(localStorage, 7).selected[0].target.channel, 'delivery');
+  await s.view.unmount();
 });

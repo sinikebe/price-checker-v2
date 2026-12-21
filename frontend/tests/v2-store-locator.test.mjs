@@ -21,6 +21,25 @@ test('locations reject foreign links, wrong modes, duplicate identity and malfor
     assert.throws(() => api.readLocationResult({ ...result, ...bad }, target), /invalid_result/);
   assert.deepEqual(api.readLocationResult({ kind: 'addresses', addresses: [address], source_url: result.source_url }, target).addresses, [address]);
 });
+test('delivery destinations persist separately and have no distance, even after forgetting the home address', () => {
+  const deliveryTarget = { ...target, channel: 'delivery' }, area = { city: 'Paris', postcode: '75001' };
+  const destination = { ...store, key: 'delivery-paris', channel: 'delivery', identification: 'delivery_area', delivery_area: area, distance_km: null };
+  const data = { ...result, stores: [destination] };
+  assert.deepEqual(api.readLocationResult(data, deliveryTarget).stores[0], destination);
+  for (const changes of [{ distance_km: 0 }, { delivery_area: undefined }, { delivery_area: { city: 'Paris', postcode: '' } }, { distance_origin: { precision: 'city', label: 'Paris 75001' } }])
+    assert.throws(() => api.readLocationResult({ ...data, stores: [{ ...destination, ...changes }] }, deliveryTarget), /invalid_result/);
+  assert.throws(() => api.readLocationResult(data, target), /invalid_result/);
+  let value;
+  const storage = { getItem: () => value, setItem: (_key, next) => value = next };
+  api.writeOnlineStores(storage, 3, { version: 1, query: address, result: null, selected: [
+    { target, store, source_url: result.source_url, originAddress: address },
+    { target: deliveryTarget, store: destination, source_url: result.source_url, originAddress: address }
+  ] });
+  api.writeOnlineStores(storage, 3, api.forgetOnlineAddress(api.readOnlineStores(storage, 3)));
+  const saved = api.readOnlineStores(storage, 3);
+  assert.equal(saved.selected.length, 2); assert.equal(saved.query, '');
+  assert.deepEqual(saved.selected[1].store.delivery_area, area);
+});
 test('saved choices are isolated by account and keep site distances tied to the searched address', () => {
   const values = new Map(), storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
   const selected = { target, store, source_url: result.source_url, originAddress: address };
@@ -34,6 +53,21 @@ test('saved choices are isolated by account and keep site distances tied to the 
   const forgotten = api.readOnlineStores(storage, 3);
   assert.equal(forgotten.query, ''); assert.equal(forgotten.result, null); assert.equal(forgotten.selected.length, 1);
   assert.equal(forgotten.selected[0].originAddress, ''); assert.ok(!JSON.stringify(forgotten).includes(address));
+});
+test('municipal distances remain explicit after saving and their origin is erased with the search address', () => {
+  const municipal = { ...target, location_precision: 'city' };
+  const origin = { label: 'Paris 75001', precision: 'city' };
+  const row = { ...store, distance_origin: origin };
+  assert.equal(api.locationSources([{ ...connector, store_locator: { version: 1, targets: [municipal] } }])[0].target.location_precision, 'city');
+  assert.throws(() => api.readLocationResult({ ...result, stores: [{ ...row, distance_origin: { precision: 'city', label: '' } }] }, municipal), /invalid_result/);
+  let value;
+  const storage = { getItem: () => value, setItem: (_key, next) => value = next };
+  api.writeOnlineStores(storage, 3, { version: 1, query: address, selected: [{ target: municipal, store: row, source_url: result.source_url, originAddress: address }], result: null });
+  const saved = api.readOnlineStores(storage, 3);
+  assert.deepEqual(saved.selected[0].store.distance_origin, origin);
+  api.writeOnlineStores(storage, 3, api.forgetOnlineAddress(saved));
+  assert.equal(api.readOnlineStores(storage, 3).selected[0].store.distance_origin, undefined);
+  assert.ok(!value.includes(origin.label));
 });
 function browser(respond) {
   const listeners = new Set(), sent = [];

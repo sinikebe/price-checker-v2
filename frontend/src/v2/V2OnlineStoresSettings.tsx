@@ -44,7 +44,9 @@ export default function V2OnlineStoresSettings({ userId, address, radius, onAddr
       if (controller.signal.aborted) return;
       if (result.kind === "addresses") { setChoices({ source, addresses: result.addresses }); return; }
       if (save({ ...current.current, query: result.address, result: { target: source.target, data: result, date: new Date().toISOString() } })) {
-        onAddress(result.address); setNotice(`${result.stores.length} magasins proposés par ${source.target.label}. Cochez vos magasins dans le rayon choisi.`);
+        onAddress(result.address); setNotice(source.target.channel === "delivery"
+          ? `${result.stores.length} choix de livraison proposés par ${source.target.label}. Cochez votre destination.`
+          : `${result.stores.length} magasins proposés par ${source.target.label}. Cochez vos magasins dans le rayon choisi.`);
       }
     } catch (problem) { if (!controller.signal.aborted) setError(searchProblem(problem)); }
     finally { if (active.current === controller) { active.current = null; setBusy(false); } }
@@ -59,7 +61,7 @@ export default function V2OnlineStoresSettings({ userId, address, radius, onAddr
   const rows = new Map(prefs.selected.map(row => [savedStoreKey(row), row]));
   if (result && sameAddress) for (const store of result.data.stores) {
     const row = { target: result.target, store, source_url: result.data.source_url, originAddress: result.data.address };
-    if (store.distance_km <= radius || rows.has(savedStoreKey(row))) rows.set(savedStoreKey(row), row);
+    if (store.identification === "delivery_area" || (store.distance_km !== null && store.distance_km <= radius) || rows.has(savedStoreKey(row))) rows.set(savedStoreKey(row), row);
   }
   const selectedKeys = new Set(prefs.selected.map(savedStoreKey));
   const groups = [...new Set([...sources.map(source => source.target.label), ...[...rows.values()].map(row => row.target.label)])];
@@ -70,31 +72,33 @@ export default function V2OnlineStoresSettings({ userId, address, radius, onAddr
     {!detecting && !sources.length && <p className="v2-shopping-stores-info">La recherche de magasins nécessite l’extension locale à jour, dans ce navigateur. Mettez-la à jour puis rechargez cette page.</p>}
     <button type="button" className="v2-shopping-text-button" onClick={() => void detect()} disabled={detecting || busy}>Détecter l’extension</button>
     {groups.map(label => {
-      const group = [...rows.values()].filter(row => row.target.label === label).sort((a, b) => a.store.distance_km - b.store.distance_km);
+      const group = [...rows.values()].filter(row => row.target.label === label).sort((a, b) => (a.store.distance_km ?? Infinity) - (b.store.distance_km ?? Infinity));
       const selectedCount = group.filter(row => selectedKeys.has(savedStoreKey(row))).length;
       return <section className="v2-shopping-retailer" key={label} aria-label={`${label} — magasins en ligne`}>
         <div className="v2-shopping-stores-heading"><h4>{label}</h4><span className="v2-shopping-stores-count">{selectedCount} sélectionné{selectedCount > 1 ? "s" : ""}</span></div>
         {sources.filter(source => source.target.label === label).map(source => <button type="button" className="v2-button v2-button-primary" key={`${source.connector.connector_id}:${source.target.adapter}:${source.target.channel}`}
           disabled={busy || address.trim().length < 5} onClick={() => void search(source)}>Rechercher sur {label} · {source.target.channel === "drive" ? "Drive" : "Livraison"}</button>)}
-        <p className="v2-settings-note">Drive et Drive piéton : proposés à la commande sur le site. La disponibilité en livraison se vérifie séparément.</p>
+        <p className="v2-settings-note">Les points de retrait et les destinations de livraison se choisissent séparément. Leurs produits et leurs prix peuvent être différents. Le rayon concerne uniquement les points de retrait.</p>
+        {sources.some(source => source.target.label === label && source.target.location_precision === "city") && <p className="v2-shopping-stores-info">Cette enseigne recherche par commune ou code postal. Confirmez la commune proposée ; les distances sont approximatives et ne partent pas de votre adresse exacte.</p>}
         <ul>{group.map(row => {
-          const knownDistance = !!row.originAddress && row.originAddress === address;
+          const knownDistance = row.store.distance_km !== null && !!row.originAddress && row.originAddress === address;
           const missing = sameAddress && result?.target.adapter === row.target.adapter && result.target.channel === row.target.channel && !result.data.stores.some(store => store.key === row.store.key);
           return <li key={savedStoreKey(row)} className={selectedKeys.has(savedStoreKey(row)) ? "is-selected" : ""}>
             <label><input type="checkbox" checked={selectedKeys.has(savedStoreKey(row))} aria-label={`Conserver ${row.store.name}, ${row.store.address}`} onChange={event => choose(row, event.target.checked)} />
               <span><strong>{row.store.name}</strong><small>{row.store.address}</small><small>{row.store.services.join(" · ")}</small>{missing && <small>Choix conservé, absent des derniers résultats · à revérifier</small>}</span></label>
-            <div className="v2-shopping-store-distance"><strong>{knownDistance ? distanceLabel(row.store.distance_km) : "Distance à actualiser"}</strong>
-              {knownDistance && row.store.distance_km > radius && <small>Hors rayon · conservé</small>}</div>
+            <div className="v2-shopping-store-distance"><strong>{row.store.identification === "delivery_area" ? "Zone de livraison" : knownDistance ? distanceLabel(row.store.distance_km!) : "Distance à actualiser"}</strong>
+              {knownDistance && row.store.distance_origin && <small>Depuis {row.store.distance_origin.label} (commune)</small>}
+              {knownDistance && row.store.distance_km! > radius && <small>Hors rayon · conservé</small>}</div>
             <div className="v2-shopping-store-links"><a href={row.source_url} target="_blank" rel="noopener noreferrer">Choisir sur le site ↗</a></div>
           </li>;
         })}</ul>
-        {!group.length && result?.target.label === label && sameAddress && <p>Aucun magasin proposé dans ce rayon. Essayez un rayon plus large.</p>}
+        {!group.length && result?.target.label === label && sameAddress && <p>{result.target.channel === "delivery" ? "Aucune livraison proposée pour cette destination." : "Aucun magasin proposé dans ce rayon. Essayez un rayon plus large."}</p>}
       </section>;
     })}
     {busy && <p role="status">Recherche dans le navigateur… <button className="v2-shopping-text-button" type="button" onClick={() => { active.current?.abort(); active.current = null; setBusy(false); setNotice("Recherche annulée."); }}>Annuler la recherche en ligne</button></p>}
-    {choices && <fieldset className="v2-shopping-address-choices"><legend>Choisissez l’adresse proposée par l’enseigne</legend>{choices.addresses.map(value => <button type="button" className="v2-shopping-address-choice" key={value} onClick={() => void search(choices.source, value)}>{value}</button>)}</fieldset>}
+    {choices && <fieldset className="v2-shopping-address-choices"><legend>{choices.source.target.location_precision === "city" ? "Choisissez la commune proposée par l’enseigne" : "Choisissez l’adresse proposée par l’enseigne"}</legend>{choices.addresses.map(value => <button type="button" className="v2-shopping-address-choice" key={value} onClick={() => void search(choices.source, value)}>{value}</button>)}</fieldset>}
     {result && !sameAddress && <p className="v2-shopping-stores-info">L’adresse a changé. Relancez la recherche pour actualiser les distances et les magasins proposés.</p>}
-    {result && sameAddress && <p className="v2-settings-note">Adresse reconnue : {result.data.address}. Distances affichées par l’enseigne, recherche du {new Date(result.date).toLocaleString("fr-FR")}.{result.data.partial && " Le site fournit une liste limitée ; elle peut être incomplète dans les grands rayons."}</p>}
+    {result && sameAddress && <p className="v2-settings-note">Recherche pour : {result.data.address}. Distances affichées par l’enseigne, recherche du {new Date(result.date).toLocaleString("fr-FR")}.{result.data.partial && " Le site fournit une liste limitée ; elle peut être incomplète dans les grands rayons."}</p>}
     {(prefs.query || prefs.selected.some(row => row.originAddress)) && <button className="v2-shopping-text-button" type="button" onClick={() => {
       active.current?.abort(); active.current = null; setBusy(false); setChoices(null);
       if (save(forgetOnlineAddress(current.current))) { onAddress(""); setNotice("Adresse de recherche effacée. Les magasins cochés sont conservés sans distance."); }
