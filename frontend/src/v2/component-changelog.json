@@ -1757,6 +1757,29 @@
           ]
         }
       }
+    },
+    {
+      "application_version": "0.1.162",
+      "components": {
+        "application": {
+          "version": "0.1.162",
+          "notes": [
+            "Les sélections de recherche progressent par petits lots et les paniers de démonstration conservent leurs groupes."
+          ]
+        },
+        "products": {
+          "version": "0.1.84",
+          "notes": [
+            "Un clic vérifie au maximum cinq fiches sans code-barres. Les références déjà identifiées restent épinglées immédiatement."
+          ]
+        },
+        "basket": {
+          "version": "0.1.60",
+          "notes": [
+            "Les groupes du panier de démonstration conservent leurs membres et leurs codes-barres, avec le même format que le panier partagé."
+          ]
+        }
+      }
     }
   ]
 }

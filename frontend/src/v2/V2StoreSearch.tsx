@@ -4,6 +4,8 @@ import type { SearchSelectionControls } from "./V2SearchSelectionContext";
 import { discoverStoreSearch, searchStore, resolveStoreProduct, searchProblem, storeCandidate, type StoreProduct, type StoreSource, type StoreSearchResult } from "./v2-store-search";
 import "./v2-store-search.css";
 
+const MAX_PRODUCT_RESOLUTIONS = 5;
+
 export default function V2StoreSearch({ query, selection, userId = null }: { query: string; selection: SearchSelectionControls; userId?: number | null }) {
   const [sources, setSources] = useState<StoreSource[]>([]);
   const [sourceKey, setSourceKey] = useState("");
@@ -51,7 +53,8 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
     const controller = new AbortController(); active.current = controller;
     const release = selection.beginCollection(); setBusy(true); setError("");
     try {
-      for (const item of pending) {
+      for (const item of pending.slice(0, MAX_PRODUCT_RESOLUTIONS)) {
+        if (controller.signal.aborted) return;
         setNotice(`Vérification de ${item.name}…`);
         const resolved = await resolveStoreProduct(source, item, controller.signal);
         if (controller.signal.aborted) return;
@@ -59,7 +62,10 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
           items: previous.value.items.map(row => row.reference === item.reference ? resolved : row) } } : previous);
         if (resolved.ean) selection.choose([storeCandidate(resolved)], true, query);
       }
-      setNotice("Références vérifiées. Si une fiche présente plusieurs EAN, choisissez ci-dessous les codes à épingler.");
+      const remaining = Math.max(0, pending.length - MAX_PRODUCT_RESOLUTIONS);
+      setNotice(remaining
+        ? `${MAX_PRODUCT_RESOLUTIONS} fiches vérifiées. ${remaining} restent à vérifier : cliquez à nouveau pour continuer. Les références déjà identifiées sont épinglées.`
+        : "Références vérifiées. Si une fiche présente plusieurs EAN, choisissez ci-dessous les codes à épingler.");
     } catch (reason) {
       if (!controller.signal.aborted) setError(searchProblem(reason));
       setNotice("Vérification interrompue. Les références déjà épinglées sont conservées.");
@@ -70,6 +76,7 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
   const available = current?.items.filter(item => item.available) ?? [];
   const brands = [...new Set(available.map(item => item.brand || "Marque non renseignée"))].sort((a, b) => a.localeCompare(b, "fr"));
   const filtered = available.filter(item => !excludedBrands.includes(item.brand || "Marque non renseignée"));
+  const pendingCount = filtered.filter(item => !item.ean && !item.ean_options).length;
   const allSelected = filtered.length > 0 && filtered.every(item => item.ean ? selection.selected(storeCandidate(item)) :
     !!item.ean_options?.length && item.ean_options.every(ean => selection.selected(storeCandidate({ ...item, ean }))));
   const modes: Record<string, string> = { drive: "Drive", delivery: "Livraison", in_store: "En magasin", session: "Mode du site" };
@@ -111,7 +118,9 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
         <input type="checkbox" checked={!excludedBrands.includes(brand)} onChange={event => setExcludedBrands(previous => event.target.checked ? previous.filter(value => value !== brand) : [...previous, brand])} />{brand}
       </label>)}</fieldset>}
       {filtered.length > 0 && <button type="button" className="v2-button v2-button-secondary" disabled={selection.locked || busy || allSelected}
-        onClick={() => void choose(filtered, true)}>{allSelected ? "Ces références sont épinglées" : `Épingler les ${filtered.length} résultats affichés`}</button>}
+        onClick={() => void choose(filtered, true)}>{allSelected ? "Ces références sont épinglées" : pendingCount > MAX_PRODUCT_RESOLUTIONS
+          ? `Épingler et vérifier ${MAX_PRODUCT_RESOLUTIONS} fiches maximum` : `Épingler les ${filtered.length} résultats affichés`}</button>}
+      {pendingCount > MAX_PRODUCT_RESOLUTIONS && <p className="v2-store-help">Les références avec EAN sont épinglées directement. Les autres sont vérifiées par lots de {MAX_PRODUCT_RESOLUTIONS}, à chaque clic.</p>}
       <ul className="v2-store-results">{filtered.map(item => <li key={item.reference || item.ean}>
         <div><label>{!item.ean_options && <input type="checkbox" checked={!!item.ean && selection.selected(storeCandidate(item))} disabled={selection.locked || busy}
           onChange={event => void choose([item], event.target.checked)} />}

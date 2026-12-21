@@ -46,7 +46,9 @@ un même EAN/GTIN n'entre qu'une fois dans le groupe temporaire du panier.
   et son `product_url`, issu du résultat précédent. La réponse doit confirmer le
   même produit, le même lien, le même magasin et un EAN valide avant l'épinglage.
   La recherche initiale ne charge pas toutes les fiches produit. Une sélection
-  groupée les lit séquentiellement, avec annulation possible.
+  groupée les lit séquentiellement, avec annulation possible et un maximum de cinq
+  fiches par clic. Un nouveau clic poursuit avec les références encore inconnues.
+  Les références ayant déjà un EAN sont épinglées directement, sans cette limite.
 - Une fiche ambiguë peut renvoyer `ean_options` (2 à 20 GTIN valides et distincts)
   avec un `ean` vide. L'interface propose une case par EAN ; elle n'en choisit aucun
   automatiquement. Une référence interne ne peut pas devenir un code-barres.

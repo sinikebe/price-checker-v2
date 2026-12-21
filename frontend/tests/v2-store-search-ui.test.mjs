@@ -97,6 +97,30 @@ test('multiple EANs are offered individually and never all pinned by an ambiguou
   assert.equal(s.choices.length, 1); assert.equal(s.choices[0][0].ean, eans[1]);
   await s.view.unmount();
 });
+
+test('mass selection resolves at most five unknown references per click and resumes with the next ones', async () => {
+  const pending = Array.from({ length: 100 }, (_, i) => ({ ...item, ean: '', reference: `C${i + 1}` }));
+  const s = await setup(async () => ({ ...result, items: [item, ...pending] }), [source],
+    async row => ({ ...row, ean: `ean-${row.reference}` }));
+  await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+  await fire(button('Épingler et vérifier 5 fiches maximum'), 'click'); await settle();
+  assert.deepEqual(s.resolutions.map(row => row.reference), ['C1', 'C2', 'C3', 'C4', 'C5']);
+  assert.ok(s.selection.selected(item));
+  assert.match(document.body.textContent, /95 restent à vérifier/);
+  await fire(button('Épingler et vérifier 5 fiches maximum'), 'click'); await settle();
+  assert.deepEqual(s.resolutions.slice(5).map(row => row.reference), ['C6', 'C7', 'C8', 'C9', 'C10']);
+  assert.equal(s.resolutions.length, 10); assert.match(document.body.textContent, /90 restent à vérifier/);
+  await s.view.unmount();
+});
+
+test('mass selection keeps every already identified result without loading any product sheet', async () => {
+  const items = Array.from({ length: 100 }, (_, i) => ({ ...item, ean: `ean-${i}` }));
+  const s = await setup(async () => ({ ...result, items }));
+  await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+  await fire(button('Épingler les 100 résultats affichés'), 'click'); await settle();
+  assert.equal(s.resolutions.length, 0); assert.equal(s.choices[0].length, 100);
+  await s.view.unmount();
+});
 test('changing the query during resolution prevents late additions to the pinned selection', async () => {
   let finish;
   const s = await setup(async () => ({ ...result, items: [{ ...item, ean: '', reference: 'C1' }] }), [source], () => new Promise(resolve => finish = resolve));

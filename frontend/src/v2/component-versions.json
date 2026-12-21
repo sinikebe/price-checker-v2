@@ -1,12 +1,12 @@
 {
   "application": {
     "label": "Application V2",
-    "version": "0.1.161",
+    "version": "0.1.162",
     "status": "active"
   },
   "products": {
     "label": "Produits",
-    "version": "0.1.83",
+    "version": "0.1.84",
     "status": "active"
   },
   "recipes": {
@@ -16,7 +16,7 @@
   },
   "basket": {
     "label": "Panier",
-    "version": "0.1.59",
+    "version": "0.1.60",
     "status": "active"
   },
   "database": {
