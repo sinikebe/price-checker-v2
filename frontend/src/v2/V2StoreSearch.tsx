@@ -58,7 +58,7 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
         if (controller.signal.aborted) return;
         setNotice(`Vérification de ${item.name}…`);
         let resolved: StoreProduct;
-        try { resolved = await resolveStoreProduct(source, item, controller.signal); }
+        try { resolved = await resolveStoreProduct(source, item, controller.signal, result!.value.context); }
         catch (reason) {
           if (controller.signal.aborted) return;
           if (!(reason instanceof Error) || !["missing_ean", "product_unavailable", "wrong_product"].includes(reason.message)) throw reason;
@@ -79,7 +79,13 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
       if (!controller.signal.aborted) setError(searchProblem(reason));
       setNotice("Vérification interrompue. Les références déjà épinglées sont conservées.");
     }
-    finally { if (active.current === controller) { active.current = null; setBusy(false); } release(); }
+    finally {
+      if (active.current === controller) {
+        active.current = null; setBusy(false);
+        if (controller.signal.aborted) setNotice("Vérification annulée. Les références déjà épinglées sont conservées.");
+      }
+      release();
+    }
   }
   const current = result?.term === query.trim() && result?.key === source?.key ? result.value : null;
   const available = current?.items.filter(item => item.available) ?? [];
@@ -124,7 +130,7 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
       <p role="status">{available.length} référence{available.length > 1 ? "s" : ""} disponible{available.length > 1 ? "s" : ""} lue{available.length > 1 ? "s" : ""} pour « {result!.term} ».</p>
       {current.partial && <p role="note">Le site n’a fourni qu’une partie des résultats. Affinez la recherche ; cette liste n’est pas exhaustive.</p>}
       {current.skipped > 0 && <p>{current.skipped} résultat(s) écarté(s) : identification ou informations insuffisantes.</p>}
-      {brands.length > 1 && <fieldset className="v2-store-brands"><legend>Marques</legend>{brands.map(brand => <label key={brand}>
+      {brands.length > 1 && <fieldset className="v2-store-brands" disabled={busy}><legend>Marques</legend>{brands.map(brand => <label key={brand}>
         <input type="checkbox" checked={!excludedBrands.includes(brand)} onChange={event => setExcludedBrands(previous => event.target.checked ? previous.filter(value => value !== brand) : [...previous, brand])} />{brand}
       </label>)}</fieldset>}
       {filtered.length > 0 && <button type="button" className="v2-button v2-button-secondary" disabled={selection.locked || busy || allSelected || !hasSelectable}

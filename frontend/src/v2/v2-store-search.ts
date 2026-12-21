@@ -143,9 +143,13 @@ export function searchStore(source: StoreSource, query: string, signal: AbortSig
   if (term.length < 2 || term.length > 100) return Promise.reject(new Error("invalid_query"));
   return requestStore(source, { type: "search", query: term }, signal, timeoutMs);
 }
-export async function resolveStoreProduct(source: StoreSource, item: StoreProduct, signal: AbortSignal): Promise<StoreProduct> {
+export async function resolveStoreProduct(source: StoreSource, item: StoreProduct, signal: AbortSignal, expectedContext: StoreSearchResult["context"]): Promise<StoreProduct> {
   if (!source.target.resolve_products || !item.reference) throw new Error("missing_ean");
   const result = await requestStore(source, { type: "resolve-product", reference: item.reference, product_url: item.url }, signal, 90000);
+  const identity = (context: StoreSearchResult["context"]) => JSON.stringify([context.name, context.channel, context.store_key,
+    context.verified, context.channel_verified, context.identification, context.store_url, context.delivery_area?.city,
+    context.delivery_area?.postcode, context.catalogue_channels ? [...context.catalogue_channels].sort() : null]);
+  if (!expectedContext || identity(result.context) !== identity(expectedContext)) throw new Error("context_changed");
   if (result.items.length !== 1 || result.items[0].reference !== item.reference || result.items[0].url !== item.url ||
       (!result.items[0].ean && !result.items[0].ean_options)) throw new Error("wrong_product");
   if (!result.items[0].available) throw new Error("product_unavailable");

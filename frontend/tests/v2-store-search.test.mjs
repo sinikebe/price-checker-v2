@@ -129,10 +129,19 @@ test("refusals stop immediately and cancellation/timeout remove all listeners", 
 test('resolving a card verifies the same reference, URL, store and EAN before it can be selected', async () => {
   const resolved = { ...item, reference: 'C1' }, selectedSource = { ...source, target: { ...target, resolve_products: true }, store: { name: 'Point A', address: '78800 Houilles' } };
   const b = browser((request, reply) => reply({ type: 'search-results', ...result, items: [resolved] }));
-  assert.equal((await api.resolveStoreProduct(selectedSource, { ...resolved, ean: '' }, new AbortController().signal)).ean, item.ean);
+  assert.equal((await api.resolveStoreProduct(selectedSource, { ...resolved, ean: '' }, new AbortController().signal, result.context)).ean, item.ean);
   assert.equal(b.sent[0].type, 'resolve-product'); assert.equal(b.sent[0].store.address, '78800 Houilles');
   browser((request, reply) => reply({ type: 'search-results', ...result, items: [{ ...resolved, reference: 'other' }] }));
-  await assert.rejects(api.resolveStoreProduct(selectedSource, { ...resolved, ean: '' }, new AbortController().signal), /wrong_product/);
+  await assert.rejects(api.resolveStoreProduct(selectedSource, { ...resolved, ean: '' }, new AbortController().signal, result.context), /wrong_product/);
+});
+
+test('a session product resolution cannot replace offers under the previous store or mode', async () => {
+  const session = { ...source, target: { ...target, channel: 'session', resolve_products: true } };
+  const resolved = { ...item, reference: 'C1' };
+  for (const change of [{ name: 'Point B', store_key: 'other' }, { channel: 'delivery' }]) {
+    browser((_, reply) => reply({ type: 'search-results', ...result, context: { ...result.context, ...change }, items: [{ ...resolved, price: 9 }] }));
+    await assert.rejects(api.resolveStoreProduct(session, { ...resolved, ean: '' }, new AbortController().signal, result.context), /context_changed/);
+  }
 });
 test('drive and delivery sources and results stay separate even for identical EANs', async () => {
   const area = { city: 'Paris', postcode: '75001' };

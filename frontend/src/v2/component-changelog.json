@@ -1803,6 +1803,23 @@
           ]
         }
       }
+    },
+    {
+      "application_version": "0.1.164",
+      "components": {
+        "application": {
+          "version": "0.1.164",
+          "notes": [
+            "Les vérifications annulées affichent leur arrêt et les filtres restent stables pendant la sélection."
+          ]
+        },
+        "products": {
+          "version": "0.1.86",
+          "notes": [
+            "La vérification d’un code-barres conserve le même magasin et le même mode que les résultats de recherche."
+          ]
+        }
+      }
     }
   ]
 }

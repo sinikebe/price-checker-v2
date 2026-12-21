@@ -167,6 +167,18 @@ test('changing the query during resolution prevents late additions to the pinned
   await act(async () => finish(item)); await settle();
   assert.equal(s.choices.length, 0); assert.equal(s.released(), 2); await s.view.unmount();
 });
+
+test('cancelling a resolution clears its progress message and preserves the existing selection', async () => {
+  const s = await setup(async () => ({ ...result, items: [{ ...item, ean: '', reference: 'C1' }] }), [source],
+    (_row, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('cancelled')))));
+  await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+  await fire(button('Épingler les 1 résultats affichés'), 'click');
+  await fire(button('Annuler'), 'click'); await settle();
+  assert.match(document.body.textContent, /Vérification annulée/);
+  assert.ok(!document.body.textContent.includes('Vérification de Mayonnaise…'));
+  assert.equal(s.choices.length, 0); assert.equal(button('Annuler'), undefined);
+  await s.view.unmount();
+});
 test('switching from drive to delivery hides old offers and shows a destination, not a physical store', async () => {
   const deliverySource = { ...source, key: 'delivery', target: { label: 'Livraison Paris' } };
   const s = await setup(async selected => selected.key === 'delivery'
