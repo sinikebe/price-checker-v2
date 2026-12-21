@@ -84,3 +84,16 @@ test('delivery destinations ignore the pickup radius and never display a fictiti
   assert.equal(api.readOnlineStores(localStorage, 7).selected[0].target.channel, 'delivery');
   await s.view.unmount();
 });
+
+test('a physical delivery store keeps its actual distance but is not excluded by the pickup radius', async () => {
+  const deliveryTarget = { ...target, channel: 'delivery' }, deliveryStore = { ...store, channel: 'delivery', distance_km: 8, identification: 'store_id', services: ['Drive', 'Livraison'] };
+  const s = await setup({ sources: [{ ...connector, store_locator: { version: 1, targets: [deliveryTarget] } }],
+    lookup: async () => ({ ...result, stores: [deliveryStore] }) });
+  await fire(button('Rechercher sur Enseigne test · Livraison'), 'click'); await settle();
+  assert.match(document.body.textContent, /Magasin Alpha/); assert.match(document.body.textContent, /8 km/);
+  assert.ok(!document.body.textContent.includes('Hors rayon')); assert.ok(!document.body.textContent.includes('Zone de livraison'));
+  const check = document.querySelector('input[type="checkbox"]'); check.checked = true; await fire(check, 'click'); await settle();
+  assert.equal(api.readOnlineStores(localStorage, 7).selected[0].store.identification, 'store_id');
+  await s.update({ radius: 0 }); assert.match(document.body.textContent, /Magasin Alpha/);
+  await s.view.unmount();
+});

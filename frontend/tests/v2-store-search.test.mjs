@@ -75,6 +75,19 @@ test("session results preserve a verified store identity and reject unverifiable
   assert.deepEqual(api.readStoreResult({ ...result, context: label }, session).context, label);
 });
 
+test('a saved store catalogue distinguishes offered services from a confirmed checkout mode', () => {
+  const saved = { ...target, selection: 'saved_store' };
+  const context = { ...result.context, identification: 'store_id', channel_verified: false, catalogue_channels: ['drive', 'delivery'] };
+  assert.deepEqual(api.readStoreResult({ ...result, context }, saved).context, context);
+  for (const changes of [{ catalogue_channels: [] }, { catalogue_channels: ['drive', 'drive'] }, { catalogue_channels: ['delivery'] },
+    { catalogue_channels: ['in_store'] }, { catalogue_channels: 'drive' }, { channel_verified: true }, { verified: false }, { identification: 'delivery_area' }])
+    assert.throws(() => api.readStoreResult({ ...result, context: { ...context, ...changes } }, saved));
+  assert.throws(() => api.readStoreResult({ ...result, context }, target));
+  assert.throws(() => api.readStoreResult({ ...result, context: { ...context, store_key: 'another' } }, saved), /wrong_store/);
+  const delivery = { ...saved, channel: 'delivery' };
+  assert.equal(api.readStoreResult({ ...result, context: { ...context, channel: 'delivery' } }, delivery).items[0].price, item.price);
+});
+
 function browser(respond) {
   const listeners = new Set(), sent = [];
   globalThis.fetch = () => { throw new Error("Search must not call OFF, a retailer or a write API from the website"); };

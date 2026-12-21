@@ -61,7 +61,7 @@ export default function V2OnlineStoresSettings({ userId, address, radius, onAddr
   const rows = new Map(prefs.selected.map(row => [savedStoreKey(row), row]));
   if (result && sameAddress) for (const store of result.data.stores) {
     const row = { target: result.target, store, source_url: result.data.source_url, originAddress: result.data.address };
-    if (store.identification === "delivery_area" || (store.distance_km !== null && store.distance_km <= radius) || rows.has(savedStoreKey(row))) rows.set(savedStoreKey(row), row);
+    if (store.channel === "delivery" || (store.distance_km !== null && store.distance_km <= radius) || rows.has(savedStoreKey(row))) rows.set(savedStoreKey(row), row);
   }
   const selectedKeys = new Set(prefs.selected.map(savedStoreKey));
   const groups = [...new Set([...sources.map(source => source.target.label), ...[...rows.values()].map(row => row.target.label)])];
@@ -88,7 +88,7 @@ export default function V2OnlineStoresSettings({ userId, address, radius, onAddr
               <span><strong>{row.store.name}</strong><small>{row.store.address}</small><small>{row.store.services.join(" · ")}</small>{missing && <small>Choix conservé, absent des derniers résultats · à revérifier</small>}</span></label>
             <div className="v2-shopping-store-distance"><strong>{row.store.identification === "delivery_area" ? "Zone de livraison" : knownDistance ? distanceLabel(row.store.distance_km!) : "Distance à actualiser"}</strong>
               {knownDistance && row.store.distance_origin && <small>Depuis {row.store.distance_origin.label} (commune)</small>}
-              {knownDistance && row.store.distance_km! > radius && <small>Hors rayon · conservé</small>}</div>
+              {knownDistance && row.store.channel === "drive" && row.store.distance_km! > radius && <small>Hors rayon · conservé</small>}</div>
             <div className="v2-shopping-store-links"><a href={row.source_url} target="_blank" rel="noopener noreferrer">Choisir sur le site ↗</a></div>
           </li>;
         })}</ul>

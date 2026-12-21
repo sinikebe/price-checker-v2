@@ -1711,6 +1711,52 @@
           ]
         }
       }
+    },
+    {
+      "application_version": "0.1.160",
+      "components": {
+        "application": {
+          "version": "0.1.160",
+          "notes": [
+            "La recherche conserve séparément les magasins de retrait et les destinations de livraison."
+          ]
+        },
+        "products": {
+          "version": "0.1.82",
+          "notes": [
+            "Les résultats distinguent les offres Drive des offres en livraison et signalent les références à plusieurs codes-barres."
+          ]
+        },
+        "accounts": {
+          "version": "0.1.54",
+          "notes": [
+            "Choisissez séparément vos magasins Drive et vos destinations de livraison dans les paramètres."
+          ]
+        }
+      }
+    },
+    {
+      "application_version": "0.1.161",
+      "components": {
+        "application": {
+          "version": "0.1.161",
+          "notes": [
+            "La recherche distingue les prix du catalogue magasin des prix confirmés pour un mode de retrait ou de livraison."
+          ]
+        },
+        "products": {
+          "version": "0.1.83",
+          "notes": [
+            "Les catalogues communs au Drive et à la livraison sont identifiés, avec une indication des conditions restant à confirmer."
+          ]
+        },
+        "accounts": {
+          "version": "0.1.55",
+          "notes": [
+            "Les magasins proposant la livraison restent visibles au-delà du rayon choisi pour le Drive."
+          ]
+        }
+      }
     }
   ]
 }

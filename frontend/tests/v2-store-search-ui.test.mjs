@@ -34,6 +34,17 @@ test("explicit search displays session mode, pack and unit price without publish
   assert.ok(!document.body.textContent.includes("3.13 €/")); assert.equal(s.calls.length, 1);
   assert.ok(s.selection.selected(item)); await s.view.unmount();
 });
+test('a store catalogue labels both services without claiming a confirmed delivery choice', async () => {
+  const s = await setup(async () => ({ ...result, context: { name: 'Point A', channel: 'delivery', verified: true, channel_verified: false,
+    identification: 'store_id', store_key: 'a', catalogue_channels: ['drive', 'delivery'] } }));
+  await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+  assert.match(document.body.textContent, /Drive \/ Livraison · Catalogue du magasin/);
+  assert.match(document.body.textContent, /avant le choix du mode et du créneau/);
+  assert.match(document.body.textContent, /Magasin identifié/);
+  assert.ok(!document.body.textContent.includes('Destination de livraison'));
+  await fire(button('Épingler les 1 résultats affichés'), 'click'); assert.equal(s.choices[0][0].ean, item.ean);
+  await s.view.unmount();
+});
 test("late results from a cancelled query do not replace the new query", async () => {
   let resolve;
   const s = await setup(() => new Promise(done => { resolve = done; }));

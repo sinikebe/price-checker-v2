@@ -15,7 +15,7 @@ export type StoreProduct = {
   reference?: string; ean_options?: string[];
 };
 export type StoreSearchResult = {
-  context: { name: string; channel: string; verified: boolean; channel_verified?: boolean;
+  context: { name: string; channel: string; verified: boolean; channel_verified?: boolean; catalogue_channels?: ("drive" | "delivery")[];
     store_key?: string; store_url?: string; identification?: "store_url" | "store_id" | "preparation_label" | "delivery_area"; delivery_area?: DeliveryArea };
   items: StoreProduct[]; partial: boolean; skipped: number;
 };
@@ -64,6 +64,11 @@ function validEan(ean: string): boolean {
 }
 export function readStoreResult(value: unknown, target: SearchTarget): StoreSearchResult {
   const data = record(value), context = record(data.context);
+  const catalogueChannels = context.catalogue_channels;
+  const catalogueContext = Array.isArray(catalogueChannels) && catalogueChannels.length > 0 && catalogueChannels.length <= 2 &&
+    catalogueChannels.every(channel => ["drive", "delivery"].includes(channel)) && new Set(catalogueChannels).size === catalogueChannels.length &&
+    catalogueChannels.includes(context.channel) && context.verified === true && context.channel_verified === false &&
+    context.identification === "store_id" && target.selection === "saved_store" && context.delivery_area === undefined;
   const deliveryArea = readDeliveryArea(context.delivery_area);
   const areaContext = context.identification === "delivery_area" && context.channel === "delivery" &&
     context.verified === false && context.channel_verified === true && target.selection === "saved_store" && target.channel === "delivery" && !!deliveryArea;
@@ -75,7 +80,8 @@ export function readStoreResult(value: unknown, target: SearchTarget): StoreSear
   if ((context.verified && (!key(context.store_key) || context.channel === "session")) ||
       (context.store_key !== undefined && !key(context.store_key)) ||
       (context.channel_verified !== undefined && typeof context.channel_verified !== "boolean") ||
-      (context.verified && context.channel_verified === false) ||
+      (context.verified && context.channel_verified === false && !catalogueContext) ||
+      (catalogueChannels !== undefined && !catalogueContext) ||
       (context.identification !== undefined && !["store_url", "store_id", "preparation_label", "delivery_area"].includes(String(context.identification))) ||
       (context.identification === "delivery_area" && !areaContext) || (context.delivery_area !== undefined && !areaContext) ||
       (areaContext && context.store_url !== undefined))
@@ -120,6 +126,7 @@ export function readStoreResult(value: unknown, target: SearchTarget): StoreSear
   });
   return { context: { name: String(context.name), channel: String(context.channel), verified: context.verified,
       ...(typeof context.channel_verified === "boolean" ? { channel_verified: context.channel_verified } : {}),
+      ...(catalogueContext ? { catalogue_channels: catalogueChannels as ("drive" | "delivery")[] } : {}),
       ...(context.store_key !== undefined ? { store_key: String(context.store_key) } : {}),
       ...(storeUrl ? { store_url: storeUrl } : {}),
       ...(context.identification ? { identification: context.identification as StoreSearchResult["context"]["identification"] } : {}),

@@ -1014,6 +1014,11 @@
       "component": "pwa",
       "version": "0.1.38",
       "reason": "Les préférences locales de magasins sont annoncées avec les comptes et les paramètres ; aucun changement du service worker."
+    },
+    {
+      "component": "open_prices",
+      "version": "0.1.43",
+      "reason": "La validation des domaines du sélecteur de magasins évolue dans le paquet du navigateur, sans changement du service Open Prices."
     }
   ]
 }

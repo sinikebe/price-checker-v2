@@ -130,3 +130,18 @@ elle ne représente pas un magasin physique et n'est pas filtrée par le rayon d
 L'interface affiche « Zone de livraison », avec une case indépendante du retrait.
 Les identités locales incluent le canal. Effacer l'adresse de départ conserve les
 destinations cochées, mais retire l'adresse personnelle et les résultats de proximité.
+
+Une enseigne peut également proposer la livraison depuis un magasin physique avec
+`identification: "store_id"` et une distance réelle. Cette distance reste affichée,
+mais le rayon de retrait ne masque pas ce choix de livraison. Les services annoncés
+par le site ne garantissent pas un créneau ni la validation finale de l'adresse.
+
+## Catalogue avant le choix du mode
+
+Un résultat de recherche peut identifier le magasin sans avoir encore choisi son
+mode de commande. Il annonce alors `catalogue_channels: ["drive", "delivery"]`
+(ou un seul service), avec `identification: "store_id"`, `verified: true` et
+`channel_verified: false`. Le canal demandé et l'identifiant doivent toujours
+correspondre au magasin coché. Le cœur affiche « Catalogue du magasin », les
+services disponibles et la réserve sur l'éligibilité de la livraison. Ces données
+ne constituent pas une confirmation de créneau ni un relevé de prix publié.

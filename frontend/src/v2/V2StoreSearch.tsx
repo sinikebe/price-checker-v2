@@ -94,9 +94,11 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {current && <>
-      <p className="v2-store-context"><strong>{current.context.name}</strong> · {modes[current.context.channel]}
+      <p className="v2-store-context"><strong>{current.context.name}</strong> · {current.context.catalogue_channels
+        ? current.context.catalogue_channels.map(channel => modes[channel]).join(" / ") + " · Catalogue du magasin" : modes[current.context.channel]}
         {current.context.identification === "delivery_area" ? <span> · Destination de livraison</span> : current.context.verified && <span> · Magasin identifié</span>}</p>
       {current.context.store_url && <a href={current.context.store_url} target="_blank" rel="noopener noreferrer">Voir le magasin sur le site ↗</a>}
+      {current.context.catalogue_channels && <p role="note">Prix du catalogue avant le choix du mode et du créneau de retrait ou de livraison. L’éligibilité de la livraison reste à confirmer lors de la commande.</p>}
       {!current.context.verified && <p role="note">{current.context.identification === "delivery_area"
         ? "Offres de livraison pour cette commune. Elles sont distinctes des offres Drive et ne sont attribuées à aucun magasin de retrait."
         : current.context.identification === "preparation_label"
