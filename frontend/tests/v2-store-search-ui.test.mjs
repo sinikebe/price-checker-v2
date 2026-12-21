@@ -121,6 +121,43 @@ test('mass selection keeps every already identified result without loading any p
   assert.equal(s.resolutions.length, 0); assert.equal(s.choices[0].length, 100);
   await s.view.unmount();
 });
+
+test('a failed product does not block later batches and is retried only explicitly', async () => {
+  for (const error of ['missing_ean', 'product_unavailable', 'wrong_product']) {
+    let failing = true;
+    const items = Array.from({ length: 8 }, (_, i) => ({ ...item, ean: '', reference: `C${i + 1}` }));
+    const s = await setup(async () => ({ ...result, items }), [source], async row => {
+      if (row.reference === 'C1' && failing) throw new Error(error);
+      return { ...row, ean: `ean-${row.reference}` };
+    });
+    await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+    await fire(button('Épingler et vérifier 5 fiches maximum'), 'click'); await settle();
+    assert.deepEqual(s.resolutions.map(row => row.reference), ['C1', 'C2', 'C3', 'C4', 'C5']);
+    assert.match(document.body.textContent, /3 restent à vérifier/);
+    assert.match(document.body.textContent, new RegExp(error));
+    await fire(button('Épingler les 8 résultats affichés'), 'click'); await settle();
+    assert.deepEqual(s.resolutions.slice(5).map(row => row.reference), ['C6', 'C7', 'C8']);
+    assert.equal(button('Épingler les 8 résultats affichés').disabled, true);
+    failing = false;
+    await fire(button('Réessayer cette fiche'), 'click'); await settle();
+    assert.equal(s.resolutions.at(-1).reference, 'C1'); assert.equal(s.resolutions.length, 9);
+    assert.ok(s.selection.selected({ ean: 'ean-C1' })); assert.equal(button('Réessayer cette fiche'), undefined);
+    await s.view.unmount();
+  }
+});
+
+test('site and context failures halt the batch without marking a product as permanently failed', async () => {
+  for (const error of ['challenge', 'wrong_store', 'context_changed', 'site_error']) {
+    const items = [1, 2, 3].map(id => ({ ...item, ean: '', reference: `C${id}` }));
+    const s = await setup(async () => ({ ...result, items }), [source], async () => { throw new Error(error); });
+    await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+    await fire(button('Épingler les 3 résultats affichés'), 'click'); await settle();
+    assert.equal(s.resolutions.length, 1); assert.equal(s.choices.length, 0);
+    assert.match(document.querySelector('[role="alert"]').textContent, new RegExp(error));
+    assert.equal(button('Réessayer cette fiche'), undefined);
+    await s.view.unmount();
+  }
+});
 test('changing the query during resolution prevents late additions to the pinned selection', async () => {
   let finish;
   const s = await setup(async () => ({ ...result, items: [{ ...item, ean: '', reference: 'C1' }] }), [source], () => new Promise(resolve => finish = resolve));

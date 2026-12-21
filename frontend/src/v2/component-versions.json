@@ -1,12 +1,12 @@
 {
   "application": {
     "label": "Application V2",
-    "version": "0.1.162",
+    "version": "0.1.163",
     "status": "active"
   },
   "products": {
     "label": "Produits",
-    "version": "0.1.84",
+    "version": "0.1.85",
     "status": "active"
   },
   "recipes": {
@@ -31,7 +31,7 @@
   },
   "accounts": {
     "label": "Comptes",
-    "version": "0.1.55",
+    "version": "0.1.56",
     "status": "active"
   },
   "pwa": {

@@ -1780,6 +1780,29 @@
           ]
         }
       }
+    },
+    {
+      "application_version": "0.1.163",
+      "components": {
+        "accounts": {
+          "version": "0.1.56",
+          "notes": [
+            "Les choix Drive et Livraison d’un même magasin restent faciles à distinguer après leur enregistrement."
+          ]
+        },
+        "application": {
+          "version": "0.1.163",
+          "notes": [
+            "Le Drive, la livraison et les magasins physiques sont distingués par des couleurs et des libellés."
+          ]
+        },
+        "products": {
+          "version": "0.1.85",
+          "notes": [
+            "Une fiche produit en erreur ne bloque plus les suivantes. Vous pouvez réessayer cette fiche séparément."
+          ]
+        }
+      }
     }
   ]
 }

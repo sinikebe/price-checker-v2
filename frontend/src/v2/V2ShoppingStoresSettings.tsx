@@ -160,7 +160,7 @@ export default function V2ShoppingStoresSettings({ userId }: { userId: number | 
           <ul>{group.rows.map(({ store, distance, selected, outside }) => <li key={store.id} className={selected ? "is-selected" : ""}>
             <label><input type="checkbox" checked={selected} aria-label={`Choisir ${store.name}, ${store.address || store.id}`}
               onChange={event => chooseStores([store], event.target.checked)} />
-              <span><strong>{store.name}</strong><small>{store.address || "Adresse non renseignée"}</small></span></label>
+              <span><strong>{store.name}</strong> <span className="v2-store-mode v2-store-mode-in_store">Magasin physique</span><small>{store.address || "Adresse non renseignée"}</small></span></label>
             <div className="v2-shopping-store-distance"><strong>{distance === null ? "Distance inconnue" : distanceLabel(distance)}</strong>{outside && <small>Hors rayon · conservé</small>}</div>
             <div className="v2-shopping-store-links">{store.website && <a href={store.website} target="_blank" rel="noopener noreferrer">Site du magasin ↗</a>}
               <a href={store.sourceUrl} target="_blank" rel="noopener noreferrer">Voir sur la carte ↗</a></div>

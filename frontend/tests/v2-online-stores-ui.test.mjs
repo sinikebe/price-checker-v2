@@ -23,6 +23,19 @@ async function setup({ lookup = async () => result, initial, failSave = false, s
   const view = await render(h(Component, props)); await settle();
   return { view, calls, writes, values, update: async changes => { props = { ...props, ...changes }; await view.update(h(Component, props)); await settle(); } };
 }
+
+test('saved drive and delivery for the same outlet remain distinguishable after reopening', async () => {
+  const selected = ['drive', 'delivery'].map(channel => ({ target: { ...target, channel },
+    store: { ...store, channel, services: ['Livraison', 'Drive'] }, source_url: result.source_url, originAddress: address }));
+  const s = await setup({ initial: { version: 1, query: address, selected, result: null } });
+  const rows = [...document.querySelectorAll('li')]; assert.equal(rows.length, 2);
+  const labels = rows.map(row => row.querySelector('input').getAttribute('aria-label'));
+  assert.notEqual(labels[0], labels[1]); assert.match(labels[0], /Drive/); assert.match(labels[1], /Livraison/);
+  assert.equal(rows[0].querySelector('.v2-store-mode-drive').textContent, 'Drive');
+  assert.equal(rows[1].querySelector('.v2-store-mode-delivery').textContent, 'Livraison');
+  assert.ok(searchButton().classList.contains('v2-store-mode-drive'));
+  await s.view.unmount();
+});
 test('address is sent only on explicit search, results are filtered by site distance and choices persist', async () => {
   const s = await setup(); assert.equal(s.calls.length, 0); assert.equal(s.writes.length, 0);
   await fire(searchButton(), 'click'); await settle();

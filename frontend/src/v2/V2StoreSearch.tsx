@@ -15,6 +15,7 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
   const [notice, setNotice] = useState("");
   const [result, setResult] = useState<{ value: StoreSearchResult; term: string; key: string } | null>(null);
   const [excludedBrands, setExcludedBrands] = useState<string[]>([]);
+  const [failedItems, setFailedItems] = useState<Record<string, string>>({});
   const active = useRef<AbortController | null>(null);
   const detection = useRef(0);
   const source = sources.find(item => item.key === sourceKey) ?? sources[0];
@@ -37,18 +38,18 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
     if (!source || active.current) return;
     const controller = new AbortController(); active.current = controller;
     const release = selection.beginCollection();
-    setBusy(true); setError(""); setNotice(""); setResult(null); setExcludedBrands([]);
+    setBusy(true); setError(""); setNotice(""); setResult(null); setExcludedBrands([]); setFailedItems({});
     try {
       const value = await searchStore(source, query, controller.signal);
       if (!controller.signal.aborted) setResult({ value, term: query.trim(), key: source.key });
     } catch (reason) { if (active.current === controller) setError(searchProblem(reason)); }
     finally { if (active.current === controller) { active.current = null; setBusy(false); } release(); }
   }
-  async function choose(items: StoreProduct[], checked: boolean) {
+  async function choose(items: StoreProduct[], checked: boolean, retry = false) {
     if (!source || active.current) return;
     const immediate = items.filter(item => item.ean);
     if (immediate.length) selection.choose(immediate.map(storeCandidate), checked, query);
-    const pending = checked ? items.filter(item => !item.ean && !item.ean_options) : [];
+    const pending = checked ? items.filter(item => !item.ean && !item.ean_options && (retry || !failedItems[item.reference!])) : [];
     if (!pending.length) return;
     const controller = new AbortController(); active.current = controller;
     const release = selection.beginCollection(); setBusy(true); setError("");
@@ -56,8 +57,16 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
       for (const item of pending.slice(0, MAX_PRODUCT_RESOLUTIONS)) {
         if (controller.signal.aborted) return;
         setNotice(`Vérification de ${item.name}…`);
-        const resolved = await resolveStoreProduct(source, item, controller.signal);
+        let resolved: StoreProduct;
+        try { resolved = await resolveStoreProduct(source, item, controller.signal); }
+        catch (reason) {
+          if (controller.signal.aborted) return;
+          if (!(reason instanceof Error) || !["missing_ean", "product_unavailable", "wrong_product"].includes(reason.message)) throw reason;
+          setFailedItems(previous => ({ ...previous, [item.reference!]: searchProblem(reason) }));
+          continue;
+        }
         if (controller.signal.aborted) return;
+        setFailedItems(previous => { const next = { ...previous }; delete next[item.reference!]; return next; });
         setResult(previous => previous?.key === source.key ? { ...previous, value: { ...previous.value,
           items: previous.value.items.map(row => row.reference === item.reference ? resolved : row) } } : previous);
         if (resolved.ean) selection.choose([storeCandidate(resolved)], true, query);
@@ -65,7 +74,7 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
       const remaining = Math.max(0, pending.length - MAX_PRODUCT_RESOLUTIONS);
       setNotice(remaining
         ? `${MAX_PRODUCT_RESOLUTIONS} fiches vérifiées. ${remaining} restent à vérifier : cliquez à nouveau pour continuer. Les références déjà identifiées sont épinglées.`
-        : "Références vérifiées. Si une fiche présente plusieurs EAN, choisissez ci-dessous les codes à épingler.");
+        : "Vérification terminée. Les éventuels problèmes sont indiqués sur chaque fiche. Si plusieurs EAN sont proposés, choisissez les codes à épingler.");
     } catch (reason) {
       if (!controller.signal.aborted) setError(searchProblem(reason));
       setNotice("Vérification interrompue. Les références déjà épinglées sont conservées.");
@@ -76,7 +85,8 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
   const available = current?.items.filter(item => item.available) ?? [];
   const brands = [...new Set(available.map(item => item.brand || "Marque non renseignée"))].sort((a, b) => a.localeCompare(b, "fr"));
   const filtered = available.filter(item => !excludedBrands.includes(item.brand || "Marque non renseignée"));
-  const pendingCount = filtered.filter(item => !item.ean && !item.ean_options).length;
+  const pendingCount = filtered.filter(item => !item.ean && !item.ean_options && !failedItems[item.reference!]).length;
+  const hasSelectable = pendingCount > 0 || filtered.some(item => item.ean && !selection.selected(storeCandidate(item)));
   const allSelected = filtered.length > 0 && filtered.every(item => item.ean ? selection.selected(storeCandidate(item)) :
     !!item.ean_options?.length && item.ean_options.every(ean => selection.selected(storeCandidate({ ...item, ean }))));
   const modes: Record<string, string> = { drive: "Drive", delivery: "Livraison", in_store: "En magasin", session: "Mode du site" };
@@ -117,14 +127,17 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
       {brands.length > 1 && <fieldset className="v2-store-brands"><legend>Marques</legend>{brands.map(brand => <label key={brand}>
         <input type="checkbox" checked={!excludedBrands.includes(brand)} onChange={event => setExcludedBrands(previous => event.target.checked ? previous.filter(value => value !== brand) : [...previous, brand])} />{brand}
       </label>)}</fieldset>}
-      {filtered.length > 0 && <button type="button" className="v2-button v2-button-secondary" disabled={selection.locked || busy || allSelected}
+      {filtered.length > 0 && <button type="button" className="v2-button v2-button-secondary" disabled={selection.locked || busy || allSelected || !hasSelectable}
         onClick={() => void choose(filtered, true)}>{allSelected ? "Ces références sont épinglées" : pendingCount > MAX_PRODUCT_RESOLUTIONS
           ? `Épingler et vérifier ${MAX_PRODUCT_RESOLUTIONS} fiches maximum` : `Épingler les ${filtered.length} résultats affichés`}</button>}
       {pendingCount > MAX_PRODUCT_RESOLUTIONS && <p className="v2-store-help">Les références avec EAN sont épinglées directement. Les autres sont vérifiées par lots de {MAX_PRODUCT_RESOLUTIONS}, à chaque clic.</p>}
       <ul className="v2-store-results">{filtered.map(item => <li key={item.reference || item.ean}>
-        <div><label>{!item.ean_options && <input type="checkbox" checked={!!item.ean && selection.selected(storeCandidate(item))} disabled={selection.locked || busy}
+        <div><label>{!item.ean_options && <input type="checkbox" checked={!!item.ean && selection.selected(storeCandidate(item))} disabled={selection.locked || busy || !!failedItems[item.reference!]}
           onChange={event => void choose([item], event.target.checked)} />}
           <span><strong>{item.name}</strong><small>{[item.brand, item.quantity || "Format non renseigné", item.ean ? `EAN ${item.ean}` : `Référence ${item.reference} · ${item.ean_options ? "Plusieurs EAN" : "EAN à vérifier"}`].filter(Boolean).join(" · ")}</small></span></label>
+          {failedItems[item.reference!] && <div><p>{failedItems[item.reference!]}</p>
+            <button type="button" className="v2-store-detect" disabled={selection.locked || busy} onClick={() => void choose([item], true, true)}
+              aria-label={`Réessayer la vérification de ${item.name}`}>Réessayer cette fiche</button></div>}
           {item.ean_options && <fieldset><legend>Plusieurs EAN sur cette fiche : choisissez les références à épingler</legend>
             {item.ean_options.map(ean => <label key={ean}><input type="checkbox" checked={selection.selected(storeCandidate({ ...item, ean }))} disabled={selection.locked || busy}
               onChange={event => selection.choose([storeCandidate({ ...item, ean })], event.target.checked, query)} />EAN {ean}</label>)}</fieldset>}

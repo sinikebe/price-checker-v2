@@ -76,16 +76,17 @@ export default function V2OnlineStoresSettings({ userId, address, radius, onAddr
       const selectedCount = group.filter(row => selectedKeys.has(savedStoreKey(row))).length;
       return <section className="v2-shopping-retailer" key={label} aria-label={`${label} — magasins en ligne`}>
         <div className="v2-shopping-stores-heading"><h4>{label}</h4><span className="v2-shopping-stores-count">{selectedCount} sélectionné{selectedCount > 1 ? "s" : ""}</span></div>
-        {sources.filter(source => source.target.label === label).map(source => <button type="button" className="v2-button v2-button-primary" key={`${source.connector.connector_id}:${source.target.adapter}:${source.target.channel}`}
+        {sources.filter(source => source.target.label === label).map(source => <button type="button" className={`v2-button v2-store-mode-action v2-store-mode-${source.target.channel}`} key={`${source.connector.connector_id}:${source.target.adapter}:${source.target.channel}`}
           disabled={busy || address.trim().length < 5} onClick={() => void search(source)}>Rechercher sur {label} · {source.target.channel === "drive" ? "Drive" : "Livraison"}</button>)}
         <p className="v2-settings-note">Les points de retrait et les destinations de livraison se choisissent séparément. Leurs produits et leurs prix peuvent être différents. Le rayon concerne uniquement les points de retrait.</p>
         {sources.some(source => source.target.label === label && source.target.location_precision === "city") && <p className="v2-shopping-stores-info">Cette enseigne recherche par commune ou code postal. Confirmez la commune proposée ; les distances sont approximatives et ne partent pas de votre adresse exacte.</p>}
         <ul>{group.map(row => {
           const knownDistance = row.store.distance_km !== null && !!row.originAddress && row.originAddress === address;
           const missing = sameAddress && result?.target.adapter === row.target.adapter && result.target.channel === row.target.channel && !result.data.stores.some(store => store.key === row.store.key);
+          const mode = row.target.channel === "drive" ? "Drive" : "Livraison";
           return <li key={savedStoreKey(row)} className={selectedKeys.has(savedStoreKey(row)) ? "is-selected" : ""}>
-            <label><input type="checkbox" checked={selectedKeys.has(savedStoreKey(row))} aria-label={`Conserver ${row.store.name}, ${row.store.address}`} onChange={event => choose(row, event.target.checked)} />
-              <span><strong>{row.store.name}</strong><small>{row.store.address}</small><small>{row.store.services.join(" · ")}</small>{missing && <small>Choix conservé, absent des derniers résultats · à revérifier</small>}</span></label>
+            <label><input type="checkbox" checked={selectedKeys.has(savedStoreKey(row))} aria-label={`Conserver ${row.store.name} · ${mode}, ${row.store.address}`} onChange={event => choose(row, event.target.checked)} />
+              <span><strong>{row.store.name}</strong> <span className={`v2-store-mode v2-store-mode-${row.target.channel}`}>{mode}</span><small>{row.store.address}</small><small>Services proposés : {row.store.services.join(" · ")}</small>{missing && <small>Choix conservé, absent des derniers résultats · à revérifier</small>}</span></label>
             <div className="v2-shopping-store-distance"><strong>{row.store.identification === "delivery_area" ? "Zone de livraison" : knownDistance ? distanceLabel(row.store.distance_km!) : "Distance à actualiser"}</strong>
               {knownDistance && row.store.distance_origin && <small>Depuis {row.store.distance_origin.label} (commune)</small>}
               {knownDistance && row.store.channel === "drive" && row.store.distance_km! > radius && <small>Hors rayon · conservé</small>}</div>
