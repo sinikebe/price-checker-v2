@@ -25,10 +25,12 @@ export type SelectionMember = { product?: number; group?: string; scope?: string
  * basket only. The server resolves it (POST /api/v2/basket/selection previews it).
  */
 export type BasketSelection = {
-  kind: "selection"; name: string; include: SelectionMember[]; exclude?: SelectionMember[]; words?: string[];
+  kind: "selection"; name: string; include: SelectionMember[]; barcodes?: string[]; exclude?: SelectionMember[]; words?: string[];
 } & BasketOptions;
 export type BasketItem = BasketProduct | BasketGroup | BasketScope | BasketText | BasketSelection;
-const SELECTION_MAX_MEMBERS = 20;
+export const SELECTION_MAX_MEMBERS = 20;
+/** Explicit OFF references are a compact snapshot, not thousands of catalogue predicates. */
+export const SELECTION_MAX_BARCODES = 10_000;
 const SELECTION_MAX_WORDS = 5;
 const memberText = (value: unknown, max: number) => value === undefined || typeof value === "string" && !!value.trim() && value.length <= max;
 function validSelectionMember(value: unknown): value is SelectionMember {
@@ -45,7 +47,10 @@ export function validSelection(value: unknown): value is BasketSelection {
   const item = value as Record<string, unknown>;
   const list = (field: unknown, max: number) => field === undefined || Array.isArray(field) && field.length <= max;
   return item.kind === "selection" && typeof item.name === "string" && !!item.name.trim() && item.name.length <= 100
-    && Array.isArray(item.include) && item.include.length > 0 && item.include.length <= SELECTION_MAX_MEMBERS && item.include.every(validSelectionMember)
+    && Array.isArray(item.include) && item.include.length <= SELECTION_MAX_MEMBERS && item.include.every(validSelectionMember)
+    && list(item.barcodes, SELECTION_MAX_BARCODES)
+    && ((item.barcodes as unknown[] | undefined) ?? []).every(code => typeof code === "string" && /^(?:\d{8}|\d{12,14})$/.test(code))
+    && (item.include.length > 0 || Array.isArray(item.barcodes) && item.barcodes.length > 0)
     && list(item.exclude, SELECTION_MAX_MEMBERS) && ((item.exclude as unknown[] | undefined) ?? []).every(validSelectionMember)
     && list(item.words, SELECTION_MAX_WORDS)
     && ((item.words as unknown[] | undefined) ?? []).every(word => typeof word === "string" && !!word.trim() && word.length <= 40);

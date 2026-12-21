@@ -46,13 +46,27 @@ test("the manifest cannot grant a wildcard or untrusted application origin", () 
 });
 
 test("jobs never reveal the lease or credentials and only a matching price is accepted", () => {
-  const message = bridge.jobMessage("job", connector, plan);
+  const message = bridge.jobMessage("job", { ...connector, search: { version: 1, targets: [] } }, plan);
+  assert.equal(message.search, undefined);
   assert.deepEqual(message.items, [{ product_id: 4, ean: reading.ean }]);
   assert.ok(!JSON.stringify(message).includes("lease"));
   for (const mismatch of [{ ean: "10000000" }, { store_key: "shop-2" }, { product_id: 3 }, { currency: "USD" },
     { price: 0 }, { price: Infinity }, { available: null }, { outcome: "not_sold" }])
     assert.equal(bridge.readingBody(plan, { ...reading, ...mismatch }), null);
   assert.equal(bridge.readingBody(plan, reading).lease, plan.items[0].lease);
+});
+
+test("search capabilities never leak into strict backend price-plan requests", async () => {
+  browser((request, reply) => { if (request.type === "ping") reply({ type: "pong", search: { version: 1, targets: [] } }); });
+  let calls = 0;
+  globalThis.fetch = async (url, init) => {
+    calls++;
+    assert.equal(url, "/api/v2/extension/plan");
+    assert.deepEqual(Object.keys(JSON.parse(init.body)).sort(), ["connector_id", "product_ids", "revision", "store_ids", "version"]);
+    return Response.json({ job: null });
+  };
+  await bridge.collectPrices([{ product_ids: [4], store_ids: [45] }], new AbortController().signal, () => {});
+  assert.equal(calls, 1);
 });
 
 function browser(callback) {

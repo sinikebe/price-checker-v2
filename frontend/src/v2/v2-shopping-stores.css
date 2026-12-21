@@ -1,0 +1,53 @@
+.v2-shopping-stores { grid-column: 1 / -1; }
+.v2-online-stores { margin: 24px 0; }
+.v2-online-stores > h3 { font-size: 1.15rem; margin-bottom: 8px; }
+.v2-online-stores .v2-shopping-retailer { margin: 14px 0; }
+.v2-online-stores h4 { font-size: 1.1rem; margin: 4px 0 16px; }
+.v2-shopping-directory { margin: 28px 0; padding-top: 20px; border-top: 1px solid var(--v2-line); }
+.v2-shopping-directory > summary { cursor: pointer; font-weight: 650; color: var(--v2-muted); }
+.v2-shopping-stores-heading { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+.v2-shopping-stores-count { flex: 0 0 auto; border-radius: 20px; padding: 8px 13px; font-size: .86rem; font-weight: 750; color: #236043; background: #eaf5e9; }
+.v2-shopping-address, .v2-shopping-stores-tools, .v2-shopping-stores-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin: 22px 0 12px; }
+.v2-shopping-stores label { display: grid; gap: 7px; font-weight: 650; }
+.v2-shopping-address > label, .v2-shopping-stores-filters > label:first-child { flex: 1 1 280px; }
+.v2-shopping-stores :is(input:not([type="checkbox"]), select) { box-sizing: border-box; width: 100%; padding: 12px; border: 1px solid var(--v2-line); border-radius: 10px; background: #fff; color: var(--v2-ink); font: inherit; }
+.v2-shopping-stores input[type="checkbox"] { width: 19px; height: 19px; margin: 3px 0 0; accent-color: #2f8061; flex: 0 0 auto; }
+.v2-shopping-stores input:focus-visible, .v2-shopping-stores select:focus-visible, .v2-shopping-address-choice:focus-visible { outline: 2px solid #2f8061; outline-offset: 3px; }
+.v2-shopping-address-choices { padding: 14px; margin: 18px 0; border: 1px solid var(--v2-line); border-radius: 12px; }
+.v2-shopping-address-choices legend { font-weight: 750; }
+.v2-shopping-address-choice { display: grid; gap: 5px; width: 100%; text-align: left; padding: 14px; border: 0; border-radius: 8px; background: transparent; color: var(--v2-ink); cursor: pointer; font: inherit; }
+.v2-shopping-address-choice:hover { background: #eef7eb; }
+.v2-shopping-address-choice span { font-size: .85rem; color: var(--v2-muted); }
+.v2-shopping-address-saved { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px; background: #f0f7ed; border-radius: 12px; }
+.v2-shopping-address-saved small { display: block; margin-top: 6px; color: var(--v2-muted); }
+.v2-shopping-text-button { padding: 9px 0; border: 0; background: transparent; font: inherit; font-size: .86rem; font-weight: 700; color: #286343; text-align: left; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.v2-shopping-stores .v2-shopping-stores-info { padding: 12px; border-left: 3px solid #bd944c; background: #fbf5e9; color: #72521f; }
+.v2-shopping-stores label.v2-shopping-stores-selected { display: flex; align-items: center; gap: 9px; padding: 12px 0; }
+.v2-shopping-retailers { display: grid; gap: 14px; margin: 22px 0; }
+.v2-shopping-retailer { border: 1px solid var(--v2-line); border-radius: 14px; padding: 14px 18px; }
+.v2-shopping-retailer summary { cursor: pointer; line-height: 1.5; }
+.v2-shopping-retailer summary strong { margin-right: 14px; font-size: 1.08rem; }
+.v2-shopping-retailer summary > span { color: var(--v2-muted); font-size: .85rem; }
+.v2-shopping-retailer ul { padding: 0; margin: 8px 0 0; list-style: none; }
+.v2-shopping-retailer li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 14px; border-top: 1px solid var(--v2-line); padding: 15px 10px; border-radius: 6px; }
+.v2-shopping-retailer li.is-selected { background: #f0f8ed; }
+.v2-shopping-retailer li label { display: flex; gap: 11px; cursor: pointer; min-width: 0; }
+.v2-shopping-retailer small { display: block; margin-top: 4px; color: var(--v2-muted); font-size: .82rem; font-weight: 400; overflow-wrap: anywhere; }
+.v2-shopping-store-distance { text-align: right; white-space: nowrap; }
+.v2-shopping-store-links { grid-column: 1 / -1; display: flex; gap: 16px; flex-wrap: wrap; padding-left: 30px; font-size: .8rem; }
+.v2-shopping-store-links a { color: #286343; }
+.v2-shopping-stores .v2-shopping-stores-empty { margin: 26px 0; padding: 25px; border: 1px dashed var(--v2-line); border-radius: 12px; text-align: center; }
+.v2-shopping-stores .v2-shopping-stores-attribution { margin: 22px 0 0; font-size: .76rem; }
+html[data-v2-theme="dark"] .v2-shopping-stores :is(input:not([type="checkbox"]), select) { background: #15241d; }
+html[data-v2-theme="dark"] :is(.v2-shopping-stores-count, .v2-shopping-address-saved, .v2-shopping-retailer li.is-selected, .v2-shopping-address-choice:hover) { background: #223b2a; color: #d3edc5; }
+html[data-v2-theme="dark"] :is(.v2-shopping-text-button, .v2-shopping-store-links a) { color: #a9d989; }
+html[data-v2-theme="dark"] .v2-shopping-stores .v2-shopping-stores-info { background: #3a3020; color: #efcf97; }
+@media (max-width: 600px) {
+  .v2-shopping-stores-heading { flex-wrap: wrap; }
+  .v2-shopping-address-saved { align-items: start; flex-direction: column; }
+  .v2-shopping-address > button { width: 100%; }
+  .v2-shopping-retailer { padding: 12px; }
+  .v2-shopping-retailer summary > span { display: block; padding-left: 18px; }
+  .v2-shopping-retailer li { grid-template-columns: minmax(0, 1fr); }
+  .v2-shopping-store-distance { text-align: left; padding-left: 30px; }
+}

@@ -11,6 +11,7 @@ import V2CreditSettings from "./V2CreditSettings";
 import V2CreditsAccount from "./V2CreditsAccount";
 import V2SettingsAccount from "./V2SettingsAccount";
 import V2SettingsGeneral from "./V2SettingsGeneral";
+import V2ShoppingStoresSettings from "./V2ShoppingStoresSettings";
 import V2ServerLogs from "./V2ServerLogs";
 import V2ServerStats from "./V2ServerStats";
 import V2SettingsServer from "./V2SettingsServer";
@@ -41,6 +42,7 @@ export default function V2SettingsPage({ user, tabSlug, onAccountDeleted, onLogo
   function panel(id: SettingsTabId, active: boolean): ReactNode {
     switch (id) {
       case "general": return <><V2SettingsGeneral />{user && <V2ExtensionDownload active={active} key={user.id} />}</>;
+      case "stores": return <V2ShoppingStoresSettings key={user?.id ?? "guest"} userId={user?.id ?? null} />;
       case "account": return user && <><V2CreditsAccount key={`credits-account-${user.id}`} /><V2SiteFilterSettings key={`site-filter-${user.id}`} /><V2SettingsAccount user={user} onDeleted={cleared => {
         setDeleteNotice(cleared
           ? "Compte supprimé. Vos contenus publiés restent visibles sans votre pseudo."

@@ -168,6 +168,29 @@ async def test_basket_prices_and_shared_baskets_take_selections(setup):
 
 
 @pytest.mark.asyncio
+async def test_large_barcode_selection_resolves_existing_references_without_creating_off_products(setup):
+    client, connection, ids = setup
+    code = "3017620422003"
+    await connection.execute("UPDATE v2_products SET data=data || $1::jsonb WHERE id=$2",
+                             json.dumps({"ean": code}), ids["Chips nature"])
+    before = await connection.fetchval("SELECT count(*) FROM v2_products")
+    # Most OFF references have no local record yet: adding their EAN does not create one.
+    codes = [code, *[str(4000000000000 + i) for i in range(250)]]
+    selection = {"kind": "selection", "name": "Mon choix", "include": [], "barcodes": codes}
+    preview = await client.post(PREVIEW, json=selection)
+    assert preview.status_code == 200, preview.text
+    assert names(preview.json()) == {"Chips nature"}
+    assert preview.json()["include"] == []
+    priced = await client.post("/api/v2/basket/prices", headers=ANA, json={"items": [selection]})
+    assert priced.status_code == 200, priced.text
+    assert priced.json()["lines"][0]["product_ids"] == [ids["Chips nature"]]
+    created = await client.post(SHARED, headers=ANA, json={"name": "Courses", "lines": [{"line": selection}]})
+    assert created.status_code == 201, created.text
+    assert created.json()["lines"][0]["spec"]["barcodes"] == codes
+    assert await connection.fetchval("SELECT count(*) FROM v2_products") == before
+
+
+@pytest.mark.asyncio
 async def test_the_outline_is_a_nested_tree_filtered_by_words(setup):
     client, _connection, _ids = setup
     tree = (await client.get("/api/v2/catalogue/outline")).json()

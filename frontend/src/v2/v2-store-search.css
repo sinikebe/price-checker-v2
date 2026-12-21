@@ -1,0 +1,21 @@
+.v2-store-search { margin-block: 1.5rem; padding: 1.25rem; border: 1px solid var(--v2-line); border-radius: 1rem; background: #fff; }
+.v2-store-search h2 { margin-top: 0; }
+.v2-store-search-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.v2-store-search-actions label { display: grid; gap: .35rem; flex: 1 1 20rem; }
+.v2-store-search-actions select { min-height: 2.75rem; max-width: 100%; padding: .5rem; }
+.v2-store-search-empty { padding: .9rem; background: #f3f6f4; border-radius: .6rem; }
+.v2-store-detect { margin-top: .75rem; background: transparent; border: none; text-decoration: underline; cursor: pointer; color: inherit; }
+.v2-store-brands { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: 1rem; border: 1px solid #d6ddd8; border-radius: .5rem; }
+.v2-store-brands label { display: inline-flex; gap: .35rem; align-items: center; }
+.v2-store-results { padding: 0; list-style: none; margin-block: 1rem; }
+.v2-store-results li { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; padding: 1rem 0; border-top: 1px solid #e3e8e5; }
+.v2-store-results label { display: flex; gap: .7rem; align-items: center; flex: 1 1 18rem; cursor: pointer; }
+.v2-store-results small { display: block; margin-top: .25rem; color: var(--v2-muted); }
+.v2-store-results input, .v2-store-brands input { accent-color: #315b3b; width: 1.1rem; height: 1.1rem; flex-shrink: 0; }
+.v2-store-price { min-width: 9rem; text-align: right; }
+.v2-store-price a { display: block; margin-top: .35rem; font-size: .85rem; }
+.v2-store-help { font-size: .85rem; color: var(--v2-muted); }
+html[data-v2-theme="dark"] .v2-store-search { background: #172822; border-color: var(--v2-line); }
+html[data-v2-theme="dark"] .v2-store-search-empty { background: #20362d; }
+html[data-v2-theme="dark"] .v2-store-brands, html[data-v2-theme="dark"] .v2-store-results li { border-color: var(--v2-line); }
+html[data-v2-theme="dark"] .v2-store-search select { background: #172822; color: var(--v2-ink); }

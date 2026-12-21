@@ -9,7 +9,10 @@ import { SEARCH_DEBOUNCE_MS, SEARCH_MIN_CHARS, normalizeQuery } from "./v2-catal
 import type { Product } from "./v2-products-api";
 import { catalogueRequest, suggest, UNCLASSIFIED, type Category, type Classification, type SearchResult } from "./v2-catalogue-data";
 import V2BasketAddButtons from "./V2BasketAddButtons";
-import V2OffSearch from "./V2OffSearch";
+import V2StoreSearch from "./V2StoreSearch";
+import V2SearchSelection from "./V2SearchSelection";
+import { useSearchSelection } from "./V2SearchSelectionContext";
+import { fromCatalogue } from "./v2-search-selection";
 import { useSiteFilter } from "./useSiteFilter";
 import { passesSiteFilter } from "./v2-site-filter";
 import { bestPrices, type BestPrice, type HistoryReading } from "./v2-product-best-price";
@@ -373,6 +376,7 @@ function CatalogueIndex({ user, onLogout, categories }: Props & {
   categories: { data: Category[] | null; error: string };
 }) {
   const contributing = useContributing();
+  const selection = useSearchSelection();
   const [params, setParams] = useSearchParams();
   const q = params.get("q") || "", category = params.get("category") || "";
   const department = params.get("rayon") || "", family = params.get("famille") || "";
@@ -432,16 +436,28 @@ function CatalogueIndex({ user, onLogout, categories }: Props & {
     ...directGroups.map(item => ({ kind: "group" as const, name: item.name, count: item.product_count })),
   ];
   const result = search.data;
+  function selectableProduct(product: Product) {
+    const item = fromCatalogue(product);
+    return <div key={product.id} className="v2-search-local-result" data-selected={selection.selected(item)}>
+      <input type="checkbox" checked={selection.selected(item)} disabled={selection.locked}
+        aria-label={`Sélectionner ${productName(product)}, ${item.quantity || "format inconnu"}, ${item.code || "référence " + product.id}`}
+        onChange={event => selection.choose([item], event.target.checked, queryDraft || category)} />
+      <ProductLink product={product} />
+    </div>;
+  }
   return <V2PageFrame user={user} onLogout={onLogout}>
     <div className="v2-workspace-heading"><div><span className="v2-section-kicker">CATALOGUE V2</span><h1>Produits<span>.</span> <V2Info>{contributing ? "Parcourez les rayons, familles, ensembles facultatifs et groupes comparables, ou recherchez une référence."
-        : "Parcourez les rayons ou recherchez un produit, puis ajoutez-le à votre panier."}</V2Info></h1></div>
+        : "Recherchez des articles et cochez ceux que vous considérez similaires pour les comparer dans une seule ligne du panier."}</V2Info></h1></div>
       {contributing && <Link className="v2-button v2-button-primary" to="/v2/produits/nouveau">Ajouter un produit →</Link>}
     </div>
     {!contributing && <p className="v2-catalogue-test-note" role="note"><strong>Catalogue de test.</strong> Cette liste de produits sert aux essais
       et il lui manque encore beaucoup de produits. <Link to={"/v2#" + CATALOGUE_DEMO_ID}>Voir un exemple de rangement</Link></p>}
-    <V2CatalogueSearch value={queryDraft} onChange={setQueryDraft} scope={{ category, storeId }} suggest={suggest}
+    <V2SearchSelection signedIn={user !== null} onRestart={() => { if (selection.reset()) setParams({}); }} />
+    <V2CatalogueSearch value={queryDraft} onChange={setQueryDraft} scope={{ category, storeId }} suggest={suggest} retailerSearch
       onSubmitText={text => { const next = new URLSearchParams(params); next.set("q", text); next.set("page", "1"); setParams(next); }}
-      renderProduct={product => <ProductLink product={product} />}>
+      renderProduct={selectableProduct}>
+    <V2StoreSearch query={queryDraft} selection={selection} />
+    {dynamicActive && <h2>Dans Price Checker</h2>}
     <form className="v2-catalogue-search" onSubmit={apply}>
       <details className="v2-catalogue-filters" open={Boolean(category || storeId) || undefined}><summary>Filtres {category || storeId ? "· actifs" : contributing ? "· groupe et magasin" : "· groupe"}</summary>
         <div className="v2-catalogue-filter-fields">
@@ -462,12 +478,11 @@ function CatalogueIndex({ user, onLogout, categories }: Props & {
       {filterError && <p role="alert">{filterError}</p>}
     </form>
     </V2CatalogueSearch>
-    {normalizeQuery(queryDraft).length >= SEARCH_MIN_CHARS && <V2OffSearch query={queryDraft} submitted={q} />}
     {dynamicActive ? null : searching ? <>
       <div className="v2-catalogue-result-heading"><h2>Références</h2><Link to="/v2/produits">Effacer les filtres</Link></div>
       {search.error ? <p role="alert">{search.error}</p> : !result ? <p>Recherche…</p>
         : result.total === 0 ? <p>Aucun produit trouvé.</p> : <>
-          <div className="v2-workspace-list">{result.items.map(product => <ProductLink key={product.id} product={product} />)}</div>
+          <div className="v2-workspace-list">{result.items.map(selectableProduct)}</div>
           <Pagination total={result.total} page={page} size={size} onChange={changePage} />
         </>}
     </> : <>
@@ -505,6 +520,7 @@ function CatalogueIndex({ user, onLogout, categories }: Props & {
 }
 export default function V2CataloguePage(props: Props) {
   const location = useLocation();
+  const selection = useSearchSelection();
   const params = new URLSearchParams(location.search);
   const department = params.get("rayon") || "", family = params.get("famille") || "", scope = params.get("ensemble") || "";
   // The index reads the categories again at each step (a reclassification shows), keeping the last ones meanwhile.
@@ -512,5 +528,5 @@ export default function V2CataloguePage(props: Props) {
   const categories = useCatalogue<Category[]>("/categories", indexShown, location.search);
   return props.name ? <CategoryPage key={props.name} {...props} name={props.name} />
     : department && family && scope ? <ScopePage {...props} department={department} family={family} scope={scope} />
-    : <CatalogueIndex key={location.search} {...props} categories={categories} />;
+    : <CatalogueIndex key={selection.generation + ":" + location.search} {...props} categories={categories} />;
 }

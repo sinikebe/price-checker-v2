@@ -91,3 +91,8 @@ test("deleting an account forgets its site-wide store filter on this device; sig
   assert.deepEqual(accountLocalKeys(["v2:site-filter:7", "v2:site-filter:70"], 7), ["v2:site-filter:7"]);
   assert.deepEqual(logoutLocalKeys(["v2:site-filter:7"], 7), []);
 });
+
+test("deleting an account removes only its own local address and store choices", () => {
+  const keys = ["v2:shopping-stores:7", "v2:shopping-stores:70", "v2:shopping-stores:guest", "v2:online-stores:7", "v2:online-stores:70", "v2:online-stores:guest"];
+  assert.deepEqual(accountLocalKeys(keys, 7), ["v2:shopping-stores:7", "v2:online-stores:7"]);
+});

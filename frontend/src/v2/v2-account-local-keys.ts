@@ -8,7 +8,7 @@
 export function accountLocalKeys(keys: readonly string[], userId: number, exactKeys: readonly string[] = []): string[] {
   const id = String(userId);
   const drafts = draftKeys(id);
-  const own = new Set([...drafts.exact, `v2:auth:offline-user:${id}`, `v2:mode:${id}`, `v2:site-filter:${id}`, ...exactKeys]);
+  const own = new Set([...drafts.exact, `v2:auth:offline-user:${id}`, `v2:mode:${id}`, `v2:site-filter:${id}`, `v2:shopping-stores:${id}`, `v2:online-stores:${id}`, ...exactKeys]);
   const prefixes = [...drafts.prefixes, `v2:prices:user:${id}:`];
   return keys.filter(key => own.has(key)
     || prefixes.some(prefix => key.startsWith(prefix))

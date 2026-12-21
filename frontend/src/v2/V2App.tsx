@@ -6,6 +6,7 @@ import V2ChangelogPage from "./V2ChangelogPage";
 import V2LegalPage from "./V2LegalPage";
 import V2SiteFooter from "./V2SiteFooter";
 import { V2BasketProvider } from "./V2BasketContext";
+import { V2SearchSelectionProvider } from "./V2SearchSelectionContext";
 import { reportPage } from "./v2-page-traffic";
 import { normalizePath, parseV2Route } from "./v2-site-nav";
 
@@ -49,5 +50,5 @@ export default function V2App() {
   if (route.kind === "versions") return withFooter(<V2VersionsPage />);
   if (route.kind === "changelog") return withFooter(<V2ChangelogPage componentId={route.component} />);
   // Every other page goes through the gateway, kept mounted from one page to the next.
-  return withFooter(<V2BasketProvider><V2Gateway route={route} /></V2BasketProvider>);
+  return withFooter(<V2BasketProvider><V2SearchSelectionProvider><V2Gateway route={route} /></V2SearchSelectionProvider></V2BasketProvider>);
 }

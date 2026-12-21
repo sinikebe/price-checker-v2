@@ -994,6 +994,26 @@
       "component": "application",
       "version": "0.1.157",
       "reason": "Protection de la base Supabase, annoncée avec le connecteur PostgreSQL, sans changement de l’application."
+    },
+    {
+      "component": "database",
+      "version": "0.1.63",
+      "reason": "Seule la redirection après connexion change dans un fichier partagé avec la configuration de la base ; aucun comportement de base de données ne change."
+    },
+    {
+      "component": "bookmarklet",
+      "version": "0.1.11",
+      "reason": "Le résumé des sélections évolue dans un module partagé avec la capture ; le favori de capture ne change pas."
+    },
+    {
+      "component": "open_prices",
+      "version": "0.1.42",
+      "reason": "Le point d’entrée de recherche du catalogue évolue, sans changement des prix Open Prices ; annoncé avec les produits."
+    },
+    {
+      "component": "pwa",
+      "version": "0.1.38",
+      "reason": "Les préférences locales de magasins sont annoncées avec les comptes et les paramètres ; aucun changement du service worker."
     }
   ]
 }

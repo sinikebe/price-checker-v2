@@ -13,7 +13,7 @@ export type SharedLine = {
   id: number; kind: "product" | "group" | "scope" | "text" | "selection"; label: string; product_id: number | null;
   department: string | null; family: string | null;
   /** What a selection holds (its name is the label). */
-  spec?: { include: SelectionMember[]; exclude?: SelectionMember[]; words?: string[] };
+  spec?: { include: SelectionMember[]; barcodes?: string[]; exclude?: SelectionMember[]; words?: string[] };
   quantity: BasketQuantity | null; disabled: boolean;
   /** Absent when the basket is seen through its link, without being a member. */
   added_by?: string | null; mine?: boolean; created_at: string;
@@ -53,7 +53,7 @@ export type LineRef =
   | { kind: "group"; name: string }
   | { kind: "text"; name: string }
   | { kind: "scope"; department: string; family: string; name: string }
-  | { kind: "selection"; name: string; include: SelectionMember[]; exclude: SelectionMember[]; words: string[] };
+  | { kind: "selection"; name: string; include: SelectionMember[]; barcodes?: string[]; exclude: SelectionMember[]; words: string[] };
 /** How every member sees a shared basket: the same filters and options, kept on the server. */
 export type SharedSettings = {
   advanced: boolean; compare: CompareMode; filters: BasketFilters;
@@ -104,7 +104,8 @@ export function sharedItems(lines: readonly SharedLine[]): { items: BasketItem[]
       ? { id: line.product.id, data: { ...line.product.data, name: line.product.data.name || line.label }, revision: line.product.revision, off_reference: true, ...options(line) }
       : { id: line.product.id, data: line.product.data, revision: line.product.revision, ...options(line) };
     else if (line.kind === "group" || line.kind === "text") item = { kind: line.kind, name: line.label, ...options(line) };
-    else if (line.kind === "selection") item = line.spec?.include?.length ? { kind: "selection", name: line.label, include: line.spec.include,
+    else if (line.kind === "selection") item = line.spec && (line.spec.include?.length || line.spec.barcodes?.length) ? { kind: "selection", name: line.label, include: line.spec.include ?? [],
+      ...(line.spec.barcodes?.length ? { barcodes: line.spec.barcodes } : {}),
       exclude: line.spec.exclude ?? [], words: line.spec.words ?? [], ...options(line) } : null;
     else if (line.department && line.family) item = { kind: "scope", name: line.label, department: line.department, family: line.family, ...options(line) };
     if (item) { items.push(item); kept.push(line); } else unavailable.push(line);
@@ -117,7 +118,7 @@ export function lineRef(item: BasketItem): LineRef {
     const label = [item.data.brand, item.data.name].filter(Boolean).join(" ").slice(0, 200);
     return item.off_reference && label ? { kind: "product", product_id: item.id, label } : { kind: "product", product_id: item.id };
   }
-  if (item.kind === "selection") return { kind: "selection", name: item.name, include: item.include, exclude: item.exclude ?? [], words: item.words ?? [] };
+  if (item.kind === "selection") return { kind: "selection", name: item.name, include: item.include, ...(item.barcodes?.length ? { barcodes: item.barcodes } : {}), exclude: item.exclude ?? [], words: item.words ?? [] };
   return item.kind === "group" || item.kind === "text" ? { kind: item.kind, name: item.name }
     : { kind: "scope", department: item.department, family: item.family, name: item.name };
 }

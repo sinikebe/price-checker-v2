@@ -1675,6 +1675,42 @@
           ]
         }
       }
+    },
+    {
+      "application_version": "0.1.159",
+      "components": {
+        "application": {
+          "version": "0.1.159",
+          "notes": [
+            "La recherche par enseigne et le choix des magasins depuis une adresse sont accessibles dans les paramètres et le catalogue."
+          ]
+        },
+        "products": {
+          "version": "0.1.81",
+          "notes": [
+            "Recherchez dans les enseignes compatibles avec votre extension et filtrez les références proposées par marque.",
+            "Les références cochées restent épinglées entre les recherches jusqu’à leur ajout au panier ou la remise à zéro."
+          ]
+        },
+        "basket": {
+          "version": "0.1.59",
+          "notes": [
+            "Ajoutez votre sélection de références au panier comme un groupe temporaire, conservé aussi lors du partage."
+          ]
+        },
+        "open_food_facts": {
+          "version": "0.1.46",
+          "notes": [
+            "La recherche principale utilise les sites des enseignes via l’extension, sans importer leurs résultats dans les fiches Open Food Facts."
+          ]
+        },
+        "accounts": {
+          "version": "0.1.53",
+          "notes": [
+            "Votre adresse et vos magasins sont conservés localement par compte, avec un espace distinct pour les visiteurs."
+          ]
+        }
+      }
     }
   ]
 }

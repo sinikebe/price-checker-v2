@@ -1,7 +1,7 @@
 import { validBasketQuantity, validSelection, type BasketItem, type BasketQuantity, type SelectionMember } from "./v2-basket-storage";
 
 /** What a selection holds besides its name, as written in a link. */
-export type SelectionSpec = { include: SelectionMember[]; exclude: SelectionMember[]; words: string[] };
+export type SelectionSpec = { include: SelectionMember[]; barcodes?: string[]; exclude: SelectionMember[]; words: string[] };
 
 export type SharedBasketEntry =
   | ["p", number, string, 0 | 1]
@@ -35,8 +35,8 @@ export function sharedEntryItem(entry: SharedBasketEntry): BasketItem | { produc
   if (entry[0] === "s") return { kind: "scope", department: entry[1], family: entry[2], name: entry[3], disabled, quantity };
   if (entry[0] === "x") {
     // Only the parts of a selection: other fields of a hand-made link (a kind, a product id) stay out of the item.
-    const { include, exclude, words } = entry[3];
-    return { kind: "selection", name: entry[1], include, exclude, words, disabled, quantity };
+    const { include, barcodes, exclude, words } = entry[3];
+    return { kind: "selection", name: entry[1], include, ...(barcodes?.length ? { barcodes } : {}), exclude, words, disabled, quantity };
   }
   return { productId: entry[1], disabled, quantity };
 }
@@ -57,7 +57,7 @@ export function encodeBasketShare(items: BasketItem[]): string | null {
       if (item.kind === "group") entries.push(version === 2 ? ["g", item.name, disabled, item.quantity ?? null] : ["g", item.name, disabled]);
       else if (item.kind === "text") entries.push(version === 2 ? ["t", item.name, disabled, item.quantity ?? null] : ["t", item.name, disabled]);
       else if (item.kind === "selection") {
-        const spec: SelectionSpec = { include: item.include, exclude: item.exclude ?? [], words: item.words ?? [] };
+        const spec: SelectionSpec = { include: item.include, ...(item.barcodes?.length ? { barcodes: item.barcodes } : {}), exclude: item.exclude ?? [], words: item.words ?? [] };
         entries.push(version === 2 ? ["x", item.name, disabled, spec, item.quantity ?? null] : ["x", item.name, disabled, spec]);
       } else if (validText(item.department) && validText(item.family))
         entries.push(version === 2 ? ["s", item.department, item.family, item.name, disabled, item.quantity ?? null] : ["s", item.department, item.family, item.name, disabled]);

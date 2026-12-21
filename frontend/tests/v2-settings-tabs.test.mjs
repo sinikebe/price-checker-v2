@@ -16,13 +16,13 @@ const admin = { loggedIn: true, admin: true };
 const ids = viewer => visibleSettingsTabs(viewer).map(tab => tab.id);
 
 test("each kind of viewer sees only the tabs they may use", () => {
-  assert.deepEqual(ids(anonymous), ["general"]);
-  assert.deepEqual(ids(member), ["general", "account", "security"]);
-  assert.deepEqual(ids(admin), ["general", "account", "security", "connectors", "server", "logs", "stats"]);
+  assert.deepEqual(ids(anonymous), ["general", "stores"]);
+  assert.deepEqual(ids(member), ["general", "stores", "account", "security"]);
+  assert.deepEqual(ids(admin), ["general", "stores", "account", "security", "connectors", "server", "logs", "stats"]);
 });
 
 test("a visitor who is not signed in never gets an admin flag to count", () => {
-  assert.deepEqual(ids({ loggedIn: false, admin: true }), ["general"]);
+  assert.deepEqual(ids({ loggedIn: false, admin: true }), ["general", "stores"]);
 });
 
 test("slugs are unique and the default tab comes first", () => {

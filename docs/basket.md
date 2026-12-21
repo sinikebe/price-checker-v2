@@ -97,6 +97,7 @@ Sa forme est volontairement courte, pour qu’une personne, un script ou un peti
 ```
 
 - `name` : le nom affiché (100 caractères au plus). Un même nom n’est qu’une ligne du panier.
+- `barcodes` (facultatif) : liste explicite de 10 000 EAN/GTIN au plus, pour une sélection issue de la recherche. Les variantes d’un même code avec zéro initial sont dédupliquées. Dans ce cas, `include` peut être vide ou omis. Les deux listes sont réunies avant les exclusions. La comparaison lit les références déjà présentes ; elle ne crée pas de fiches et ne copie pas de données OFF.
 - `include` : de 1 à 20 parties. Chacune nomme **un seul niveau** : `{"product": 12}`, `{"group": "Jus d’orange bio"}`, `{"scope": "Pâtes sèches"}`, `{"family": "Jus de fruits"}` ou `{"department": "Boissons"}`. Un ensemble peut ajouter sa famille et son rayon, une famille son rayon, pour distinguer deux noms identiques : `{"scope": "Pâtes sèches", "family": "Pâtes, riz et céréales"}`. Un produit ou un groupe se donne seul.
 - `exclude` (facultatif) : de 0 à 20 parties de même forme, retirées du résultat : `"exclude": [{"group": "Nectar de pomme"}]`.
 - `words` (facultatif) : jusqu’à 5 mots (40 caractères au plus) que chaque produit doit tous contenir, dans son nom, sa marque, son nom commercial, son groupe ou ses étiquettes.
@@ -109,7 +110,7 @@ Pour composer une sélection, par exemple avec un assistant :
 2. vérifier avec `POST /api/v2/basket/selection` : nombre de produits, groupes concernés, quelques exemples et, pour chaque partie incluse, le nombre de produits qu’elle trouve seule (0 signale un nom à corriger) ;
 3. l’ajouter au panier, ou à un panier partagé avec `{"op": "add", "line": {...}}`. Pour la modifier, la retirer puis l’ajouter de nouveau dans la même requête : `[{"op": "remove", "line": <ancienne>}, {"op": "add", "line": <nouvelle>}]`.
 
-L’application affiche une sélection (« Sélection », avec ses parties, ses exclusions et ses mots), la compare, la garde hors connexion et la transporte dans un lien de copie du panier. Il n’y a pas encore d’écran pour en composer une.
+L’application affiche une sélection (« Sélection », avec ses parties, son nombre de codes-barres, ses exclusions et ses mots), la compare et la garde hors connexion. La recherche permet de cocher des catégories OFF et des marques, puis d’épingler tous les résultats filtrés sur toutes les pages. Le chargement peut être annulé ; aucune sélection partielle n’est conservée en cas d’erreur. Les références déjà épinglées restent présentes. « Ajouter au panier » crée une seule ligne contenant les identifiants choisis, sans enregistrer les fiches OFF en base. Les grands groupes se transportent dans un panier partagé ; les liens de copie restent soumis à leur limite de longueur.
 
 ## Hors connexion
 

@@ -87,7 +87,7 @@ export default function V2Gateway({ route }: { route: Exclude<V2Route, { kind: "
     // Remembered now, as the session read at start-up is: offline before the next reload, the account still opens.
     rememberOfflineUser(user);
     const next = route.kind === "auth" ? new URLSearchParams(location.search).get("next") : null;
-    setLoginRedirect(next === "capture" ? "/v2/capture" : next === "panier" ? "/v2/panier" : "/v2");
+    setLoginRedirect(next === "capture" ? "/v2/capture" : next === "panier" ? "/v2/panier" : next === "recherche" ? "/v2/produits" : "/v2");
     setAuthStatus({ admin_initialized: true, user });
   }
 

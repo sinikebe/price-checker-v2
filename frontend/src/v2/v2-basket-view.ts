@@ -24,7 +24,7 @@ const memberName = (member: SelectionMember) => member.product !== undefined ? `
 const members = (list: readonly SelectionMember[]) => list.map(member => `${memberName(member)} (${memberLevel(member)})`).join(", ");
 /** What a selection holds, in one line: "Jus de fruits (famille) · sauf Nectar de pomme (groupe) · avec « bio »". */
 export function selectionSummary(item: BasketSelection): string {
-  return [members(item.include), item.exclude?.length ? "sauf " + members(item.exclude) : null,
+  return [members(item.include), item.barcodes?.length ? `${item.barcodes.length} références sélectionnées par code-barres` : null, item.exclude?.length ? "sauf " + members(item.exclude) : null,
     item.words?.length ? "avec " + item.words.map(word => `« ${word} »`).join(", ") : null].filter(Boolean).join(" · ");
 }
 const fold = (value: string) => value.toLocaleLowerCase("fr");
@@ -37,6 +37,7 @@ export function itemHref(item: BasketItem) {
   // A selection: its first part in the catalogue.
   if (item.kind === "selection") {
     const first = item.include[0];
+    if (!first) return "/v2/produits?" + new URLSearchParams({ q: item.name });
     if (first.product !== undefined) return "/v2/produits/" + first.product;
     if (first.group !== undefined) return "/v2/categories/" + encodeURIComponent(first.group);
     if (first.department && first.family && first.scope) return "/v2/produits?" + new URLSearchParams({ rayon: first.department, famille: first.family, ensemble: first.scope });

@@ -1,12 +1,12 @@
 {
   "application": {
     "label": "Application V2",
-    "version": "0.1.158",
+    "version": "0.1.159",
     "status": "active"
   },
   "products": {
     "label": "Produits",
-    "version": "0.1.80",
+    "version": "0.1.81",
     "status": "active"
   },
   "recipes": {
@@ -16,27 +16,27 @@
   },
   "basket": {
     "label": "Panier",
-    "version": "0.1.58",
+    "version": "0.1.59",
     "status": "active"
   },
   "database": {
     "label": "Connecteur PostgreSQL",
-    "version": "0.1.62",
+    "version": "0.1.63",
     "status": "active"
   },
   "open_food_facts": {
     "label": "Connecteur Open Food Facts",
-    "version": "0.1.45",
+    "version": "0.1.46",
     "status": "active"
   },
   "accounts": {
     "label": "Comptes",
-    "version": "0.1.52",
+    "version": "0.1.53",
     "status": "active"
   },
   "pwa": {
     "label": "Mode hors ligne / PWA",
-    "version": "0.1.37",
+    "version": "0.1.38",
     "status": "active"
   },
   "deployment": {
@@ -46,12 +46,12 @@
   },
   "open_prices": {
     "label": "Connecteur Open Prices",
-    "version": "0.1.41",
+    "version": "0.1.42",
     "status": "active"
   },
   "bookmarklet": {
     "label": "Favori de capture de prix",
-    "version": "0.1.10",
+    "version": "0.1.11",
     "status": "active"
   }
 }

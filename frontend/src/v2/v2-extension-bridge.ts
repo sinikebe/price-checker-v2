@@ -1,11 +1,14 @@
 /** The website only handles the connector protocol. Retailer URLs and parsers belong in the package. */
-export type BrowserConnector = { connector_id: string; version: string; revision: string };
+export type BrowserConnector = { connector_id: string; version: string; revision: string; search?: unknown; store_locator?: unknown };
 export type Plan = {
   adapter: string; store_id: number; store_key: string; name: string;
   items: { product_id: number; ean: string; lease: string }[];
 };
 type Batch = { product_ids: number[]; store_ids: number[] };
 type Progress = { product_id: number; ean: string; outcome: string; price?: number; available?: boolean; store_key?: string; currency?: string };
+
+/** Capabilities are browser-only metadata, not fields of the backend's strict request schema. */
+const identity = ({ connector_id, version, revision }: BrowserConnector) => ({ connector_id, version, revision });
 
 function fromExtension(event: MessageEvent, id: string) {
   return event.source === window && event.origin === window.location.origin &&
@@ -22,7 +25,9 @@ export function detectExtensions(timeoutMs = 400): Promise<BrowserConnector[]> {
       if (typeof connector_id !== "string" || !/^[a-z][a-z0-9_-]{1,63}$/.test(connector_id)
         || typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)
         || typeof revision !== "string" || !/^[a-f0-9]{40}$/.test(revision)) return;
-      found.set(connector_id + revision, { connector_id, version, revision });
+      found.set(connector_id + revision, { connector_id, version, revision,
+        ...(event.data.search ? { search: event.data.search } : {}),
+        ...(event.data.store_locator ? { store_locator: event.data.store_locator } : {}) });
     };
     window.addEventListener("message", listen);
     window.setTimeout(() => { window.removeEventListener("message", listen); resolve([...found.values()]); }, timeoutMs);
@@ -39,7 +44,7 @@ async function call<T>(path: string, body: unknown, signal?: AbortSignal): Promi
 
 /** Reservations stay on the page. A reading can only complete the matching planned item. */
 export function jobMessage(id: string, connector: BrowserConnector, plan: Plan) {
-  return { source: "pc-app", type: "refresh", id, ...connector, adapter: plan.adapter, storeHint: plan.store_key,
+  return { source: "pc-app", type: "refresh", id, ...identity(connector), adapter: plan.adapter, storeHint: plan.store_key,
     items: plan.items.map(({ product_id, ean }) => ({ product_id, ean })) };
 }
 
@@ -62,7 +67,7 @@ export async function runJob(connector: BrowserConnector, plan: Plan, signal: Ab
       resolve(reason);
     };
     const cancel = () => {
-      window.postMessage({ source: "pc-app", type: "cancel", id, ...connector }, window.location.origin);
+      window.postMessage({ source: "pc-app", type: "cancel", id, ...identity(connector) }, window.location.origin);
       finish("cancelled");
     };
     const listen = (event: MessageEvent) => {
@@ -73,7 +78,7 @@ export async function runJob(connector: BrowserConnector, plan: Plan, signal: Ab
       if (message.type !== "progress") return;
       const body = readingBody(plan, message.item);
       if (!body || writes.has(body.product_id)) return;
-      writes.set(body.product_id, call<{ saved: boolean }>("readings", { ...connector, ...body })
+      writes.set(body.product_id, call<{ saved: boolean }>("readings", { ...identity(connector), ...body })
         .then(result => result.saved).catch(() => false));
     };
     const timer = window.setTimeout(cancel, 270000);
@@ -109,7 +114,7 @@ export async function collectPrices(batches: Batch[], signal: AbortSignal, repor
           for (let s = 0; s < batch.store_ids.length; s += 50) {
             let stores = batch.store_ids.slice(s, s + 50).filter(store => !stopped.has(store));
             while (stores.length && !signal.aborted) {
-              const { job } = await call<{ job: Plan | null }>("plan", { ...connector, product_ids: products, store_ids: stores }, signal);
+              const { job } = await call<{ job: Plan | null }>("plan", { ...identity(connector), product_ids: products, store_ids: stores }, signal);
               if (!job || !stores.includes(job.store_id) || job.items.some(row => !products.includes(row.product_id))) break;
               stores = stores.filter(store => store !== job.store_id);
               report("Relevé des prix en cours à " + job.name + "…");

@@ -1,6 +1,6 @@
 /** Pure logic of the settings tabs (no React, so it can be unit-tested). */
 
-export type SettingsTabId = "general" | "account" | "security" | "connectors" | "server" | "logs" | "stats";
+export type SettingsTabId = "general" | "stores" | "account" | "security" | "connectors" | "server" | "logs" | "stats";
 export type SettingsViewer = { loggedIn: boolean; admin: boolean };
 type Access = "everyone" | "member" | "admin";
 
@@ -11,6 +11,7 @@ export const SETTINGS_BASE_PATH = "/v2/parametres";
 /** Display order. The first tab is the default one and lives at the bare settings path. */
 export const SETTINGS_TABS: readonly SettingsTab[] = [
   { id: "general", slug: "general", label: "Général", access: "everyone" },
+  { id: "stores", slug: "magasins", label: "Magasins", access: "everyone" },
   { id: "account", slug: "compte", label: "Compte", access: "member" },
   { id: "security", slug: "securite", label: "Sécurité", access: "member" },
   { id: "connectors", slug: "connecteurs", label: "Connecteurs", access: "admin" },
