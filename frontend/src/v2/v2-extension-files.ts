@@ -29,6 +29,7 @@ export async function extensionBundle(connector: Connector, origin: string) {
       throw new Error("Fichier d’extension invalide.");
     return { name, text: name === "manifest.json" ? instanceManifest(text, origin, pkg.bridge) : text };
   });
-  const config = JSON.stringify({ origin, id: pkg.id, revision: pkg.revision });
+  // Recent packages read the list of allowed sites, older ones the single `origin`.
+  const config = JSON.stringify({ origin, origins: [origin], id: pkg.id, revision: pkg.revision });
   return [...files, { name: "instance.js", text: "globalThis.PriceCheckerInstance = Object.freeze(" + config + ");\n" }];
 }
