@@ -5,6 +5,12 @@ import { discoverStoreSearch, searchStore, resolveStoreProduct, searchProblem, s
 import "./v2-store-search.css";
 
 const MAX_PRODUCT_RESOLUTIONS = 5;
+/** Only this sheet is unusable: the batch goes on with the next one. */
+const SHEET_PROBLEMS = ["missing_ean", "product_unavailable", "wrong_product", "invalid_result"];
+/** The site, the store or the extension is at fault, not the sheet: the batch stops and asks for the same sheet on the next click.
+ *  Any other reason stops it too, but is kept on the row: one sheet that never answers must not hold back the following ones. */
+const SHARED_PROBLEMS = ["challenge", "wrong_store", "context_changed", "context_unconfirmed", "interaction_required", "unsupported_mode",
+  "site_error", "store_unavailable", "busy", "cancelled"];
 
 export default function V2StoreSearch({ query, selection, userId = null }: { query: string; selection: SearchSelectionControls; userId?: number | null }) {
   const [sources, setSources] = useState<StoreSource[]>([]);
@@ -18,6 +24,7 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
   const [failedItems, setFailedItems] = useState<Record<string, string>>({});
   const active = useRef<AbortController | null>(null);
   const detection = useRef(0);
+  const used = useRef<{ control: HTMLElement; row: Element | null } | null>(null);
   const source = sources.find(item => item.key === sourceKey) ?? sources[0];
   const detect = useCallback(async () => {
     const generation = ++detection.current;
@@ -29,11 +36,21 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
   useEffect(() => {
     const lifetime = detection;
     void detect();
-    const changed = (event: StorageEvent) => { if (event.key === null || event.key === `v2:online-stores:${userId ?? "guest"}`) { active.current?.abort(); void detect(); } };
+    const changed = (event: StorageEvent) => { if (event.key === null || event.key === `v2:online-stores:${userId ?? "guest"}`) {
+      // The store shown may have just been unticked: nothing can be asked of it until the choices are read again.
+      active.current?.abort(); setSources([]); void detect();
+    } };
     window.addEventListener("storage", changed);
     return () => { ++lifetime.current; active.current?.abort(); window.removeEventListener("storage", changed); };
   }, [detect, userId]);
   useEffect(() => { active.current?.abort(); }, [query, sourceKey]);
+  useEffect(() => {
+    if (busy || !used.current) return;
+    const { control, row } = used.current; used.current = null;
+    // Disabling the control during a check drops the keyboard focus: return it there, or to what replaced it on the row.
+    if (document.activeElement !== document.body) return;
+    [control, ...row?.querySelectorAll<HTMLElement>("input, button") ?? []].find(item => item.isConnected && !item.hasAttribute("disabled"))?.focus({ preventScroll: true });
+  }, [busy]);
   async function search() {
     if (!source || active.current) return;
     const controller = new AbortController(); active.current = controller;
@@ -52,7 +69,10 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
     const pending = checked ? items.filter(item => !item.ean && !item.ean_options && (retry || !failedItems[item.reference!])) : [];
     if (!pending.length) return;
     const controller = new AbortController(); active.current = controller;
+    const control = document.activeElement as HTMLElement | null;
+    used.current = control && { control, row: control.closest("li") };
     const release = selection.beginCollection(); setBusy(true); setError("");
+    let failures = 0;
     try {
       for (const item of pending.slice(0, MAX_PRODUCT_RESOLUTIONS)) {
         if (controller.signal.aborted) return;
@@ -61,8 +81,10 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
         try { resolved = await resolveStoreProduct(source, item, controller.signal, result!.value.context); }
         catch (reason) {
           if (controller.signal.aborted) return;
-          if (!(reason instanceof Error) || !["missing_ean", "product_unavailable", "wrong_product"].includes(reason.message)) throw reason;
-          setFailedItems(previous => ({ ...previous, [item.reference!]: searchProblem(reason) }));
+          const code = reason instanceof Error ? reason.message : "";
+          if (!SHARED_PROBLEMS.includes(code)) setFailedItems(previous => ({ ...previous, [item.reference!]: searchProblem(reason) }));
+          if (!SHEET_PROBLEMS.includes(code)) throw reason;
+          failures++;
           continue;
         }
         if (controller.signal.aborted) return;
@@ -71,9 +93,9 @@ export default function V2StoreSearch({ query, selection, userId = null }: { que
           items: previous.value.items.map(row => row.reference === item.reference ? resolved : row) } } : previous);
         if (resolved.ean) selection.choose([storeCandidate(resolved)], true, query);
       }
-      const remaining = Math.max(0, pending.length - MAX_PRODUCT_RESOLUTIONS);
+      const remaining = Math.max(0, pending.length - MAX_PRODUCT_RESOLUTIONS), verified = MAX_PRODUCT_RESOLUTIONS - failures;
       setNotice(remaining
-        ? `${MAX_PRODUCT_RESOLUTIONS} fiches vérifiées. ${remaining} restent à vérifier : cliquez à nouveau pour continuer. Les références déjà identifiées sont épinglées.`
+        ? `${verified} fiche${verified > 1 ? "s vérifiées" : " vérifiée"}${failures ? `, ${failures} en échec` : ""}. ${remaining} restent à vérifier : cliquez à nouveau pour continuer. Les références déjà identifiées sont épinglées.`
         : "Vérification terminée. Les éventuels problèmes sont indiqués sur chaque fiche. Si plusieurs EAN sont proposés, choisissez les codes à épingler.");
     } catch (reason) {
       if (!controller.signal.aborted) setError(searchProblem(reason));

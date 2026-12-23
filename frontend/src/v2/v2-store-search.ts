@@ -48,14 +48,17 @@ export function sourcesForStores(connectors: BrowserConnector[], saved: SavedSto
     return saved.filter(row => row.target.adapter === target.adapter && row.target.channel === target.channel &&
       row.target.site_origin === target.product_origin && (row.store.identification === "store_id" ||
         (row.store.identification === "delivery_area" && target.channel === "delivery" && !!readDeliveryArea(row.store.delivery_area))) && key(row.store.key) && row.store.name.length <= 130)
-      .map(row => source({ ...target, store_key: row.store.key, label: `${row.store.name} · ${target.channel === "drive" ? "Drive" : "Livraison"}` },
+      .map(row => source({ ...target, store_key: row.store.key, label: `${row.store.name} · ${target.channel === "drive" ? "Drive" : "Livraison"}, ${row.store.address}` },
         { name: row.store.name, address: row.store.address, ...(row.store.delivery_area ? { delivery_area: row.store.delivery_area } : {}) }));
   }));
 }
 export async function discoverStoreSearch(userId: number | null = null): Promise<StoreSource[]> {
   const connectors = await detectExtensions();
   const needsSettings = connectors.some(connector => searchTargets(connector.search).some(target => target.selection === "saved_store"));
-  return sourcesForStores(connectors, needsSettings ? readOnlineStores(localStorage, userId).selected : []);
+  let saved: SavedStore[] = [];
+  // Unreadable settings only cost the stores saved in them: the other targets do not need any.
+  if (needsSettings) try { saved = readOnlineStores(localStorage, userId).selected; } catch { /* no saved store */ }
+  return sourcesForStores(connectors, saved);
 }
 function validEan(ean: string): boolean {
   if (!/^(?:\d{8}|\d{12,14})$/.test(ean) || /^0+$/.test(ean)) return false;
@@ -175,8 +178,9 @@ function requestStore(source: StoreSource, payload: Record<string, string>, sign
       if (data.type === "aborted") { cleanup(); reject(new Error(text(data.reason, 100) || "failed")); }
       if (data.type === "search-results") {
         try {
-          const result = readStoreResult(data, source.target), expectedArea = source.store?.delivery_area;
-          if (expectedArea && (result.context.delivery_area?.city !== expectedArea.city || result.context.delivery_area?.postcode !== expectedArea.postcode)) throw new Error("wrong_store");
+          const result = readStoreResult(data, source.target), area = result.context.delivery_area, expectedArea = source.store?.delivery_area;
+          // An area answered for a saved physical store is another choice too.
+          if (area?.city !== expectedArea?.city || area?.postcode !== expectedArea?.postcode) throw new Error("wrong_store");
           cleanup(); resolve(result);
         }
         catch (error) { cleanup(); reject(error); }

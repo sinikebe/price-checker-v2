@@ -7,17 +7,19 @@ const item = { ean: "3560070937059", name: "Mayonnaise", brand: "Test", quantity
 const result = { context: { name: "Session test", channel: "delivery", verified: false }, items: [item], partial: false, skipped: 0 };
 const button = name => [...document.querySelectorAll("button")].find(el => el.textContent === name);
 async function setup(search = async () => result, sources = [source], resolve = async row => ({ ...row, ean: item.ean })) {
-  startDom(); const calls = [], choices = [], resolutions = [], selected = new Set(); let released = 0;
+  startDom(); const calls = [], choices = [], resolutions = [], detections = [], selected = new Set(); let released = 0, available = sources;
   const selection = { locked: false, selected: p => selected.has(p.ean), choose: (p, checked) => { choices.push(p); p.forEach(row => checked ? selected.add(row.ean) : selected.delete(row.ean)); }, beginCollection: () => () => released++ };
   const { default: Component } = await loadModule("V2StoreSearch.tsx", {
     "react-router-dom": { Link: ({ to, children }) => h("a", { href: to }, children) },
-    "./v2-store-search": { discoverStoreSearch: async () => sources, storeCandidate: p => p,
+    "./v2-store-search": { discoverStoreSearch: async () => { detections.push(1); return available; }, storeCandidate: p => p,
       searchProblem: e => e.message, searchStore: async (...args) => { calls.push(args); return search(...args); },
       resolveStoreProduct: async (_source, row, signal) => { resolutions.push(row); return resolve(row, signal); } }
   });
   const view = await render(h(Component, { query: "mayonnaise", selection })); await settle();
-  return { Component, view, selection, calls, choices, resolutions, released: () => released };
+  return { Component, view, selection, calls, choices, resolutions, detections, released: () => released, detects: next => { available = next; } };
 }
+const pendingItems = count => Array.from({ length: count }, (_, i) => ({ ...item, ean: '', reference: `C${i + 1}` }));
+const storesChanged = key => { const event = new window.Event('storage'); event.key = key; return act(async () => { window.dispatchEvent(event); }); };
 test("no automatic store request; empty detection gives a concrete update instruction", async () => {
   const s = await setup(undefined, []);
   assert.equal(s.calls.length, 0); assert.match(document.body.textContent, /Aucune extension compatible/);
@@ -123,7 +125,7 @@ test('mass selection keeps every already identified result without loading any p
 });
 
 test('a failed product does not block later batches and is retried only explicitly', async () => {
-  for (const error of ['missing_ean', 'product_unavailable', 'wrong_product']) {
+  for (const error of ['missing_ean', 'product_unavailable', 'wrong_product', 'invalid_result']) {
     let failing = true;
     const items = Array.from({ length: 8 }, (_, i) => ({ ...item, ean: '', reference: `C${i + 1}` }));
     const s = await setup(async () => ({ ...result, items }), [source], async row => {
@@ -190,4 +192,108 @@ test('switching from drive to delivery hides old offers and shows a destination,
   await fire(button('Chercher dans ce magasin'), 'click'); await settle();
   assert.match(document.body.textContent, /Destination de livraison/); assert.match(document.body.textContent, /3.77 €/);
   assert.ok(!document.body.textContent.includes('Magasin identifié')); await s.view.unmount();
+});
+
+test('a sheet that never answers stops its batch but not the following ones', async () => {
+  for (const error of ['not_ready', 'timeout', 'reason from a later extension']) {
+    const s = await setup(async () => ({ ...result, items: pendingItems(7) }), [source], async row => {
+      if (row.reference === 'C1') throw new Error(error);
+      return { ...row, ean: `ean-${row.reference}` };
+    });
+    await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+    await fire(button('Épingler et vérifier 5 fiches maximum'), 'click'); await settle();
+    assert.deepEqual(s.resolutions.map(row => row.reference), ['C1']);
+    assert.match(document.querySelector('[role="alert"]').textContent, new RegExp(error));
+    assert.ok(document.querySelector('.v2-store-results li').textContent.includes(error));
+    await fire(button('Épingler et vérifier 5 fiches maximum'), 'click'); await settle();
+    assert.deepEqual(s.resolutions.slice(1).map(row => row.reference), ['C2', 'C3', 'C4', 'C5', 'C6']);
+    assert.ok(s.selection.selected({ ean: 'ean-C2' })); assert.ok(button('Réessayer cette fiche'));
+    await s.view.unmount();
+  }
+});
+test('the summary of a batch counts the failures apart from the verified sheets', async () => {
+  for (const [failed, summary] of [[5, /0 fiche vérifiée, 5 en échec\. 3 restent/], [4, /1 fiche vérifiée, 4 en échec\. 3 restent/], [0, /5 fiches vérifiées\. 3 restent/]]) {
+    const s = await setup(async () => ({ ...result, items: pendingItems(8) }), [source], async row => {
+      if (Number(row.reference.slice(1)) <= failed) throw new Error('missing_ean');
+      return { ...row, ean: `ean-${row.reference}` };
+    });
+    await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+    await fire(button('Épingler et vérifier 5 fiches maximum'), 'click'); await settle();
+    assert.match(document.querySelector('[role="status"]').textContent, summary);
+    await s.view.unmount();
+  }
+});
+test('a second click before the screen is updated starts neither a second search nor a second batch', async () => {
+  const s = await setup(async () => ({ ...result, items: pendingItems(12) }), [source], async row => ({ ...row, ean: `ean-${row.reference}` }));
+  const twice = name => act(async () => { for (let i = 0; i < 2; i++) button(name).dispatchEvent(new window.Event('click', { bubbles: true, cancelable: true })); });
+  await twice('Chercher dans ce magasin'); await settle();
+  assert.equal(s.calls.length, 1);
+  await twice('Épingler et vérifier 5 fiches maximum'); await settle();
+  assert.deepEqual(s.resolutions.map(row => row.reference), ['C1', 'C2', 'C3', 'C4', 'C5']);
+  assert.equal(s.released(), 2); await s.view.unmount();
+});
+test('brand filters are frozen while a batch is being verified', async () => {
+  let finish;
+  const s = await setup(async () => ({ ...result, items: pendingItems(2).map((row, i) => ({ ...row, brand: `Marque ${i}` })) }), [source],
+    row => new Promise(resolve => { finish = () => resolve({ ...row, ean: `ean-${row.reference}` }); }));
+  await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+  const frozen = () => document.querySelector('.v2-store-brands').hasAttribute('disabled');
+  assert.equal(frozen(), false);
+  await fire(button('Épingler les 2 résultats affichés'), 'click'); assert.equal(frozen(), true);
+  await act(async () => finish()); await settle(); assert.equal(frozen(), true);
+  await act(async () => finish()); await settle(); assert.equal(frozen(), false);
+  await s.view.unmount();
+});
+test('a store change coming from another tab stops the batch and reads the choices again', async () => {
+  const other = { ...source, key: 'other', target: { label: 'Autre magasin' } }; let finish;
+  const s = await setup(async () => ({ ...result, items: pendingItems(3) }), [source, other],
+    row => new Promise(resolve => { finish = () => resolve({ ...row, ean: `ean-${row.reference}` }); }));
+  await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+  await fire(button('Épingler les 3 résultats affichés'), 'click');
+  await storesChanged('v2:online-stores:7'); await settle();
+  assert.equal(s.detections.length, 1); assert.ok(button('Annuler'));
+  s.detects([other]); await storesChanged('v2:online-stores:guest'); await act(async () => finish()); await settle();
+  assert.equal(s.detections.length, 2); assert.deepEqual(s.resolutions.map(row => row.reference), ['C1']);
+  assert.equal(s.choices.length, 0); assert.match(document.body.textContent, /Vérification annulée/);
+  assert.deepEqual([...document.querySelectorAll('option')].map(option => option.textContent), ['Autre magasin']);
+  assert.equal(document.querySelectorAll('.v2-store-results li').length, 0);
+  await s.view.unmount();
+});
+test('no batch can start for the previous store while the choices are being read again', async () => {
+  const s = await setup(async () => ({ ...result, items: pendingItems(3) }));
+  await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+  let answer; s.detects(new Promise(resolve => { answer = resolve; }));
+  await storesChanged('v2:online-stores:guest');
+  assert.match(document.body.textContent, /Détection de l’extension…/);
+  assert.ok(!button('Épingler les 3 résultats affichés'));
+  assert.equal(document.querySelectorAll('.v2-store-results input').length, 0);
+  await act(async () => answer([source])); await settle();
+  assert.equal(document.querySelectorAll('.v2-store-results li').length, 3); assert.equal(s.resolutions.length, 0);
+  await s.view.unmount();
+});
+test('the keyboard focus returns to the row after its sheet has been read, unless the visitor has moved it', async () => {
+  const eans = ['3596710545766', '8715700421957'];
+  for (const [answer, moved, expected] of [
+    [row => ({ ...row, ean: item.ean }), false, 'Mayonnaise'],
+    [row => ({ ...row, ean_options: eans }), false, `EAN ${eans[0]}`],
+    [() => { throw new Error('missing_ean'); }, false, 'Réessayer cette fiche'],
+    [row => ({ ...row, ean: item.ean }), true, null],
+  ]) {
+    let finish; const read = new Promise(resolve => { finish = resolve; });
+    const s = await setup(async () => ({ ...result, items: pendingItems(2) }), [source], async row => { await read; return answer(row); });
+    await fire(button('Chercher dans ce magasin'), 'click'); await settle();
+    const box = document.querySelectorAll('.v2-store-results input')[1], focused = [];
+    // linkedom has no focus: the test gives the focused element, as a browser does. It is the page once the control is disabled.
+    let active = box; Object.defineProperty(document, 'activeElement', { get: () => active });
+    window.HTMLElement.prototype.focus = function focus() { focused.push(this); };
+    box.checked = true; await fire(box, 'click'); assert.ok(box.hasAttribute('disabled'));
+    active = moved ? document.querySelector('a') : document.body;
+    await act(async () => finish()); await settle();
+    assert.equal(s.resolutions.length, 1); assert.equal(focused.length, expected ? 1 : 0);
+    if (expected) {
+      assert.ok((focused[0].closest('label') ?? focused[0]).textContent.startsWith(expected));
+      assert.ok(focused[0].closest('li') === document.querySelectorAll('.v2-store-results li')[1]);
+    }
+    await s.view.unmount();
+  }
 });

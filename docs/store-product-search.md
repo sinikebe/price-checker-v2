@@ -19,7 +19,9 @@ un même EAN/GTIN n'entre qu'une fois dans le groupe temporaire du panier.
   `store_id`, ou `delivery_area` pour une destination de livraison.
   La requête transmet leur clé et leur adresse publique, jamais l'adresse personnelle
   utilisée pour les chercher. Une modification des paramètres dans un autre onglet
-  annule la lecture en cours et renouvelle les choix.
+  annule la lecture en cours et renouvelle les choix ; les résultats restent masqués
+  pendant cette nouvelle détection. Des paramètres illisibles n'empêchent pas d'utiliser
+  les autres cibles. Le libellé de chaque choix contient son mode et son adresse.
 - Canaux : `drive`, `delivery`, `in_store`, ou `session` pour le contexte courant du site.
 - Requête `search` : identité du connecteur et de la révision, identifiant de tâche,
   `adapter`, `storeHint`, `query` (2 à 100 caractères). Une cible de paramètres reçoit
@@ -36,6 +38,7 @@ un même EAN/GTIN n'entre qu'une fois dans le groupe temporaire du panier.
 - Une destination `delivery_area` conserve `verified: false` (aucun magasin physique
   identifié), exige `channel: "delivery"` et `channel_verified: true`, la clé de
   destination attendue et les mêmes ville/code postal que dans les paramètres.
+  Elle est refusée si le choix enregistré est un magasin physique.
   Aucun lien de magasin n'est accepté. L'affichage indique « Destination de livraison ».
   Les sources et résultats sont séparés par enseigne, canal et clé ; changer de
   source masque immédiatement les offres précédentes. Aucun prix Drive ne sert de repli.
@@ -49,6 +52,11 @@ un même EAN/GTIN n'entre qu'une fois dans le groupe temporaire du panier.
   groupée les lit séquentiellement, avec annulation possible et un maximum de cinq
   fiches par clic. Un nouveau clic poursuit avec les références encore inconnues.
   Les références ayant déjà un EAN sont épinglées directement, sans cette limite.
+  Une fiche inexploitable (`missing_ean`, `wrong_product`, `product_unavailable`,
+  `invalid_result`) est signalée sur sa ligne et le lot continue. Un refus du site ou
+  un contexte différent arrête le lot, qui reprendra à la même fiche. Toute autre
+  raison (`not_ready`, délai dépassé…) l'arrête aussi, mais reste sur la ligne : les
+  clics suivants passent aux autres fiches, « Réessayer cette fiche » relance celle-ci.
 - Une fiche ambiguë peut renvoyer `ean_options` (2 à 20 GTIN valides et distincts)
   avec un `ean` vide. L'interface propose une case par EAN ; elle n'en choisit aucun
   automatiquement. Une référence interne ne peut pas devenir un code-barres.

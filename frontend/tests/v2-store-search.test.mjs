@@ -166,3 +166,30 @@ test('drive and delivery sources and results stay separate even for identical EA
   browser((_, reply) => reply({ type: 'search-results', ...response, context: { ...deliveryContext, delivery_area: { city: 'Paris', postcode: '75002' } } }));
   await assert.rejects(api.searchStore(deliverySource, 'mayonnaise', new AbortController().signal), /wrong_store/);
 });
+test('saved choices with the same name are told apart by their address', () => {
+  const caps = [{ ...connector, search: { version: 1, targets: ['drive', 'delivery'].map(channel => ({ ...target, selection: 'saved_store', channel })) } }];
+  const area = (postcode, city) => ({ target: { adapter: 'shop', channel: 'delivery', site_origin: target.product_origin },
+    store: { key: `area-${postcode}`, name: `Livraison ${city}`, address: `${postcode} ${city}`, identification: 'delivery_area', delivery_area: { city, postcode } } });
+  const outlet = (key, address) => ({ target: { adapter: 'shop', channel: 'drive', site_origin: target.product_origin }, originAddress: 'Private home address',
+    store: { key, name: 'Point A', address, identification: 'store_id' } });
+  const labels = api.sourcesForStores(caps, [outlet('1', '1 rue A 69001 Lyon'), outlet('2', '2 rue B 69002 Lyon'), area('75001', 'Paris'), area('75020', 'Paris')]).map(source => source.target.label);
+  assert.deepEqual(labels, ['Point A · Drive, 1 rue A 69001 Lyon', 'Point A · Drive, 2 rue B 69002 Lyon',
+    'Livraison Paris · Livraison, 75001 Paris', 'Livraison Paris · Livraison, 75020 Paris']);
+});
+test('unreadable saved stores do not take away the targets that need none', async () => {
+  connectors = [{ ...connector, search: { version: 1, targets: [target, { ...target, store_key: 'settings', selection: 'saved_store' }] } }];
+  for (const getItem of [() => '{truncated', () => { throw new Error('denied'); }]) {
+    globalThis.localStorage = { getItem };
+    assert.deepEqual((await api.discoverStoreSearch(7)).map(source => source.target.label), ['Magasin test']);
+  }
+  delete globalThis.localStorage;
+  assert.equal((await api.discoverStoreSearch(7)).length, 1);
+});
+test('a saved physical store refuses an answer about a delivery area', async () => {
+  const saved = { ...source, target: { ...target, selection: 'saved_store', channel: 'delivery' }, store: { name: 'Point A', address: '69001 Lyon' } };
+  const outlet = { ...result.context, channel: 'delivery', channel_verified: true, identification: 'store_id' };
+  browser((_, reply) => reply({ type: 'search-results', ...result, context: outlet }));
+  assert.equal((await api.searchStore(saved, 'mayonnaise', new AbortController().signal)).items.length, 1);
+  browser((_, reply) => reply({ type: 'search-results', ...result, context: { ...outlet, verified: false, identification: 'delivery_area', delivery_area: { city: 'Paris', postcode: '75001' } } }));
+  await assert.rejects(api.searchStore(saved, 'mayonnaise', new AbortController().signal), /wrong_store/);
+});
