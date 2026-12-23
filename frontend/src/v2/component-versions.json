@@ -1,12 +1,12 @@
 {
   "application": {
     "label": "Application V2",
-    "version": "0.1.164",
+    "version": "0.1.165",
     "status": "active"
   },
   "products": {
     "label": "Produits",
-    "version": "0.1.86",
+    "version": "0.1.87",
     "status": "active"
   },
   "recipes": {

@@ -1820,6 +1820,25 @@
           ]
         }
       }
+    },
+    {
+      "application_version": "0.1.165",
+      "components": {
+        "application": {
+          "version": "0.1.165",
+          "notes": [
+            "L’extension téléchargée depuis les paramètres est de nouveau détectée par le site, y compris dans sa version récente."
+          ]
+        },
+        "products": {
+          "version": "0.1.87",
+          "notes": [
+            "Une fiche illisible ne bloque plus les suivantes, et le bilan d’un lot compte à part les fiches en échec.",
+            "Les magasins et destinations de même nom affichent leur adresse dans la liste de recherche.",
+            "Des magasins enregistrés illisibles n’empêchent plus de chercher dans les autres."
+          ]
+        }
+      }
     }
   ]
 }
