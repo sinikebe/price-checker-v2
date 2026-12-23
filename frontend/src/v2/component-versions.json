@@ -1,12 +1,12 @@
 {
   "application": {
     "label": "Application V2",
-    "version": "0.1.159",
+    "version": "0.1.165",
     "status": "active"
   },
   "products": {
     "label": "Produits",
-    "version": "0.1.81",
+    "version": "0.1.87",
     "status": "active"
   },
   "recipes": {
@@ -16,7 +16,7 @@
   },
   "basket": {
     "label": "Panier",
-    "version": "0.1.59",
+    "version": "0.1.60",
     "status": "active"
   },
   "database": {
@@ -31,7 +31,7 @@
   },
   "accounts": {
     "label": "Comptes",
-    "version": "0.1.53",
+    "version": "0.1.56",
     "status": "active"
   },
   "pwa": {
@@ -46,7 +46,7 @@
   },
   "open_prices": {
     "label": "Connecteur Open Prices",
-    "version": "0.1.42",
+    "version": "0.1.43",
     "status": "active"
   },
   "bookmarklet": {

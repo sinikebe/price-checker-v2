@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, dev]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
 
 permissions:
   contents: read
@@ -88,9 +88,11 @@ jobs:
       - name: Verify component version bumps and public notes
         env:
           V2_PUSH_BEFORE: ${{ github.event.before }}
+          V2_PR_BASE: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags origin main
-          verify_base="$(git merge-base HEAD origin/main)"
+          target_branch="${V2_PR_BASE:-main}"
+          git fetch --no-tags origin "$target_branch"
+          verify_base="$(git merge-base HEAD "origin/$target_branch")"
           if [[ "$GITHUB_EVENT_NAME" == push && -n "$V2_PUSH_BEFORE" &&
                 "$V2_PUSH_BEFORE" != 0000000000000000000000000000000000000000 ]] &&
              git cat-file -e "$V2_PUSH_BEFORE^{commit}" 2>/dev/null; then

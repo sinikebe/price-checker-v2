@@ -32,6 +32,8 @@ class Adapter(BaseModel):
 class BrowserPackage(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     adapters: list[Adapter] = Field(min_length=1, max_length=30)
+    # Domains used only for the settings store chooser do not advertise price-reading adapters.
+    locator_hosts: list[Domain] = Field(default_factory=list, max_length=30)
     files: list[AssetName] = Field(min_length=2, max_length=50)
     bridge: list[AssetName] = Field(min_length=1, max_length=10)
     bookmarklet: bool = False
@@ -80,7 +82,7 @@ def read_package(root: Path, item: dict) -> dict:
             raise ValueError("Extension trop volumineuse.")
         files[name] = content
     manifest = json.loads(files["manifest.json"])
-    origins = {f"https://{adapter.host}/*" for adapter in package.adapters}
+    origins = {f"https://{host}/*" for host in {a.host for a in package.adapters} | set(package.locator_hosts)}
     if (not isinstance(manifest, dict) or manifest.get("manifest_version") != 3
             or manifest.get("version") != item["version"]
             or not isinstance(manifest.get("host_permissions"), list)

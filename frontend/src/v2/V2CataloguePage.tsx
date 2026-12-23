@@ -456,7 +456,7 @@ function CatalogueIndex({ user, onLogout, categories }: Props & {
     <V2CatalogueSearch value={queryDraft} onChange={setQueryDraft} scope={{ category, storeId }} suggest={suggest} retailerSearch
       onSubmitText={text => { const next = new URLSearchParams(params); next.set("q", text); next.set("page", "1"); setParams(next); }}
       renderProduct={selectableProduct}>
-    <V2StoreSearch query={queryDraft} selection={selection} />
+    <V2StoreSearch key={user?.id ?? "guest"} userId={user?.id ?? null} query={queryDraft} selection={selection} />
     {dynamicActive && <h2>Dans Price Checker</h2>}
     <form className="v2-catalogue-search" onSubmit={apply}>
       <details className="v2-catalogue-filters" open={Boolean(category || storeId) || undefined}><summary>Filtres {category || storeId ? "· actifs" : contributing ? "· groupe et magasin" : "· groupe"}</summary>

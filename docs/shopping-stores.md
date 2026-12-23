@@ -9,7 +9,8 @@ les choix du visiteur ne sont pas repris automatiquement lors d’une connexion.
 
 1. Saisir une adresse et choisir une distance maximale (2, 5, 10 ou 20 km).
 2. Dans « Magasins proposés en ligne », lancer la recherche de l’enseigne annoncée
-   par l’extension. Le premier pilote couvre les Drives et Drives piétons Carrefour.
+   par l’extension. Les pilotes couvrent les Drives et Drives piétons Carrefour,
+   ainsi que les Drives et Click & Collect Auchan.
    Aucune localisation IGN/OSM n’est nécessaire pour ce parcours.
 3. Si l’adresse est ambiguë, choisir explicitement l’une des adresses proposées
    par le site. L’extension ne sélectionne jamais arbitrairement une autre rue.
@@ -25,6 +26,14 @@ Le bouton ouvre un onglet normal du site, lit le sélecteur puis ferme cet ongle
 après succès. Il ne valide aucun changement de magasin, de créneau ou de panier.
 La livraison n’est pas déduite de la présence d’un Drive. Une erreur laisse les choix
 précédents intacts ; aucun refus du site n’entraîne une nouvelle recherche automatique.
+
+Certaines enseignes recherchent seulement une commune ou un code postal. Leurs
+sources annoncent `location_precision: "city"` : l’interface demande alors de
+confirmer la commune et précise que la distance ne part pas de l’adresse exacte.
+Chaque magasin peut fournir `distance_origin: {label, precision: "city"}`, conservé
+avec le choix local et affiché à côté de la distance. La confirmation d’une commune
+ne remplace pas l’adresse complète saisie pour les autres enseignes. Effacer l’adresse
+retire aussi cette provenance des distances. Aucun calcul de trajet n’est effectué.
 
 L’application publique ne contient que le protocole générique `store_locator`
 version 1, annoncé par `pong`. La demande `locate-stores` contient l’adaptateur,
@@ -105,3 +114,34 @@ quatre à moins de 5 km de l’adresse publique choisie, sélection de deux maga
 réduction du rayon à 2 km, maintien du magasin sélectionné hors rayon, puis rechargement.
 Le magasin actif du site est resté inchangé. Les tests couvrent les réponses ambiguës,
 les résultats tardifs, l’isolation des comptes et les échecs de stockage.
+
+Le parcours Auchan a été joué dans Chrome avec l’extension 0.6.0 : confirmation de
+Maisons-Laffitte parmi les communes du code postal 78600, résultat Houilles dans le
+rayon de 5 km, élargissement à 10 km avec plusieurs Drives et Click & Collect,
+sélection puis rechargement. Le choix reste enregistré, l’adresse de départ reste
+intacte et le magasin actif du site ne change pas. Le choix de test a été retiré.
+
+## Destinations de livraison en ligne
+
+Les extensions peuvent proposer un canal `delivery` distinct du `drive` pour les
+paramètres locaux. Une destination par commune utilise `identification: "delivery_area"`
+et `delivery_area: {city, postcode}`. Son `distance_km` vaut obligatoirement `null` :
+elle ne représente pas un magasin physique et n'est pas filtrée par le rayon des Drives.
+L'interface affiche « Zone de livraison », avec une case indépendante du retrait.
+Les identités locales incluent le canal. Effacer l'adresse de départ conserve les
+destinations cochées, mais retire l'adresse personnelle et les résultats de proximité.
+
+Une enseigne peut également proposer la livraison depuis un magasin physique avec
+`identification: "store_id"` et une distance réelle. Cette distance reste affichée,
+mais le rayon de retrait ne masque pas ce choix de livraison. Les services annoncés
+par le site ne garantissent pas un créneau ni la validation finale de l'adresse.
+
+## Catalogue avant le choix du mode
+
+Un résultat de recherche peut identifier le magasin sans avoir encore choisi son
+mode de commande. Il annonce alors `catalogue_channels: ["drive", "delivery"]`
+(ou un seul service), avec `identification: "store_id"`, `verified: true` et
+`channel_verified: false`. Le canal demandé et l'identifiant doivent toujours
+correspondre au magasin coché. Le cœur affiche « Catalogue du magasin », les
+services disponibles et la réserve sur l'éligibilité de la livraison. Ces données
+ne constituent pas une confirmation de créneau ni un relevé de prix publié.

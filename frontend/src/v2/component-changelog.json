@@ -1711,6 +1711,134 @@
           ]
         }
       }
+    },
+    {
+      "application_version": "0.1.160",
+      "components": {
+        "application": {
+          "version": "0.1.160",
+          "notes": [
+            "La recherche conserve séparément les magasins de retrait et les destinations de livraison."
+          ]
+        },
+        "products": {
+          "version": "0.1.82",
+          "notes": [
+            "Les résultats distinguent les offres Drive des offres en livraison et signalent les références à plusieurs codes-barres."
+          ]
+        },
+        "accounts": {
+          "version": "0.1.54",
+          "notes": [
+            "Choisissez séparément vos magasins Drive et vos destinations de livraison dans les paramètres."
+          ]
+        }
+      }
+    },
+    {
+      "application_version": "0.1.161",
+      "components": {
+        "application": {
+          "version": "0.1.161",
+          "notes": [
+            "La recherche distingue les prix du catalogue magasin des prix confirmés pour un mode de retrait ou de livraison."
+          ]
+        },
+        "products": {
+          "version": "0.1.83",
+          "notes": [
+            "Les catalogues communs au Drive et à la livraison sont identifiés, avec une indication des conditions restant à confirmer."
+          ]
+        },
+        "accounts": {
+          "version": "0.1.55",
+          "notes": [
+            "Les magasins proposant la livraison restent visibles au-delà du rayon choisi pour le Drive."
+          ]
+        }
+      }
+    },
+    {
+      "application_version": "0.1.162",
+      "components": {
+        "application": {
+          "version": "0.1.162",
+          "notes": [
+            "Les sélections de recherche progressent par petits lots et les paniers de démonstration conservent leurs groupes."
+          ]
+        },
+        "products": {
+          "version": "0.1.84",
+          "notes": [
+            "Un clic vérifie au maximum cinq fiches sans code-barres. Les références déjà identifiées restent épinglées immédiatement."
+          ]
+        },
+        "basket": {
+          "version": "0.1.60",
+          "notes": [
+            "Les groupes du panier de démonstration conservent leurs membres et leurs codes-barres, avec le même format que le panier partagé."
+          ]
+        }
+      }
+    },
+    {
+      "application_version": "0.1.163",
+      "components": {
+        "accounts": {
+          "version": "0.1.56",
+          "notes": [
+            "Les choix Drive et Livraison d’un même magasin restent faciles à distinguer après leur enregistrement."
+          ]
+        },
+        "application": {
+          "version": "0.1.163",
+          "notes": [
+            "Le Drive, la livraison et les magasins physiques sont distingués par des couleurs et des libellés."
+          ]
+        },
+        "products": {
+          "version": "0.1.85",
+          "notes": [
+            "Une fiche produit en erreur ne bloque plus les suivantes. Vous pouvez réessayer cette fiche séparément."
+          ]
+        }
+      }
+    },
+    {
+      "application_version": "0.1.164",
+      "components": {
+        "application": {
+          "version": "0.1.164",
+          "notes": [
+            "Les vérifications annulées affichent leur arrêt et les filtres restent stables pendant la sélection."
+          ]
+        },
+        "products": {
+          "version": "0.1.86",
+          "notes": [
+            "La vérification d’un code-barres conserve le même magasin et le même mode que les résultats de recherche."
+          ]
+        }
+      }
+    },
+    {
+      "application_version": "0.1.165",
+      "components": {
+        "application": {
+          "version": "0.1.165",
+          "notes": [
+            "L’extension téléchargée depuis les paramètres est de nouveau détectée par le site, y compris dans sa version récente."
+          ]
+        },
+        "products": {
+          "version": "0.1.87",
+          "notes": [
+            "Une fiche illisible ne bloque plus les suivantes, et le bilan d’un lot compte à part les fiches en échec.",
+            "Les magasins et destinations de même nom affichent leur adresse dans la liste de recherche.",
+            "Des magasins enregistrés illisibles n’empêchent plus de chercher dans les autres."
+          ]
+        }
+      }
     }
   ]
 }

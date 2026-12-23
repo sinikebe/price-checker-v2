@@ -160,7 +160,7 @@ export default function V2ShoppingStoresSettings({ userId }: { userId: number | 
           <ul>{group.rows.map(({ store, distance, selected, outside }) => <li key={store.id} className={selected ? "is-selected" : ""}>
             <label><input type="checkbox" checked={selected} aria-label={`Choisir ${store.name}, ${store.address || store.id}`}
               onChange={event => chooseStores([store], event.target.checked)} />
-              <span><strong>{store.name}</strong><small>{store.address || "Adresse non renseignée"}</small></span></label>
+              <span><strong>{store.name}</strong> <span className="v2-store-mode v2-store-mode-in_store">Magasin physique</span><small>{store.address || "Adresse non renseignée"}</small></span></label>
             <div className="v2-shopping-store-distance"><strong>{distance === null ? "Distance inconnue" : distanceLabel(distance)}</strong>{outside && <small>Hors rayon · conservé</small>}</div>
             <div className="v2-shopping-store-links">{store.website && <a href={store.website} target="_blank" rel="noopener noreferrer">Site du magasin ↗</a>}
               <a href={store.sourceUrl} target="_blank" rel="noopener noreferrer">Voir sur la carte ↗</a></div>
@@ -171,7 +171,7 @@ export default function V2ShoppingStoresSettings({ userId }: { userId: number | 
     </>}
     {!area && !count && !busy && <p className="v2-shopping-stores-empty">Localisez votre adresse pour découvrir les supermarchés et supérettes à proximité, puis cochez plusieurs magasins dans chaque enseigne.</p>}
     </details>
-    <p className="v2-settings-note">Cette liste conserve vos préférences. Pour chercher des produits, choisissez encore le magasin et le mode sur le site de l’enseigne.</p>
+    <p className="v2-settings-note">Cette liste conserve vos préférences. Les recherches compatibles utilisent le magasin coché ; les autres demandent de choisir le magasin et le mode sur le site de l’enseigne.</p>
     <Link to="/v2/produits" className="v2-settings-link">Rechercher des produits →</Link>
     <p className="v2-shopping-stores-attribution">Adresses : <a href="https://adresse.data.gouv.fr/" target="_blank" rel="noopener noreferrer">BAN / IGN</a> · Magasins : <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© contributeurs OpenStreetMap, ODbL</a></p>
   </section>;

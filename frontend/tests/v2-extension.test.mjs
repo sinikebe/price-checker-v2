@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import vm from "node:vm";
 import ts from "typescript";
 
 const compile = name => ts.transpileModule(readFileSync(new URL("../src/v2/" + name + ".ts", import.meta.url), "utf8"),
@@ -32,7 +33,10 @@ test("the ZIP contains only the pinned connector files and the instance configur
   const check = spawnSync("python3", ["-I", "-c", "import io,sys,zipfile;z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()));assert z.testzip() is None;print(sorted(z.namelist()));print(z.read('instance.js').decode())"], { input: zip });
   assert.equal(check.status, 0, String(check.stderr));
   assert.match(String(check.stdout), /'bridge.js', 'instance.js', 'manifest.json'/);
-  assert.ok(String(check.stdout).includes(origin));
+  // Packages read either the list of allowed sites or, for the older ones, a single one.
+  const instance = vm.createContext({});
+  vm.runInContext(bundle.find(file => file.name === "instance.js").text, instance);
+  assert.deepEqual(JSON.parse(JSON.stringify(instance.PriceCheckerInstance)), { origin, origins: [origin], id: "demo", revision: pkg.revision });
   await assert.rejects(extensionBundle({ ...pkg, revision: "b".repeat(40) }, origin));
   pkg.files["../other.js"] = "invalid";
   await assert.rejects(extensionBundle(pkg, origin));

@@ -73,7 +73,7 @@ def _items(lines: list[NewLine], refs: list, result: dict) -> list[dict]:
         elif ref.kind == "group":
             item, key = {"kind": "group", "name": ref.name}, ("group", ref.name.casefold())
         elif ref.kind == "selection":
-            item = {"kind": "selection", **ref.model_dump(mode="json", exclude={"kind"}, exclude_none=True)}
+            item = {"kind": "selection", "name": ref.name, **ref.spec()}
             key = ("selection", ref.name.casefold())
         else:
             item = {"kind": "scope", "department": ref.department, "family": ref.family, "name": ref.name}
